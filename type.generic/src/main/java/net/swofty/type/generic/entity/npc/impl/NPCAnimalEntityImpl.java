@@ -3,6 +3,7 @@ package net.swofty.type.generic.entity.npc.impl;
 import lombok.Getter;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.*;
+import net.minestom.server.instance.Instance;
 import net.minestom.server.item.ItemStack;
 import net.swofty.commons.text.Text;
 import net.swofty.type.generic.entity.hologram.PlayerHolograms;
@@ -38,17 +39,18 @@ public class NPCAnimalEntityImpl extends EntityCreature implements NPCViewable {
         setNoGravity(true);
         setAutoViewable(false);
 
+        Instance instance = config.instance(viewer);
         PlayerHolograms.ExternalPlayerHologram holo = PlayerHolograms.ExternalPlayerHologram.builder()
             .pos(pos.add(0, getBoundingBox().height() - 0.1f, 0))
             .text(holograms)
             .player(viewer)
-            .instance(config.instance())
+            .instance(instance)
             .build();
 
         this.holo = holo;
 
         PlayerHolograms.addExternalPlayerHologram(holo);
-        setInstance(config.instance(), pos);
+        setInstance(instance, pos);
         addViewer(viewer);
         setPose(config.pose(viewer));
     }
@@ -80,8 +82,9 @@ public class NPCAnimalEntityImpl extends EntityCreature implements NPCViewable {
             lastHologramPosition = npcPosition;
         }
 
-        if (!getPose().equals(config.pose(viewer))) {
-            setPose(config.pose(viewer));
+        EntityPose pose = config.pose(viewer);
+        if (!getPose().equals(pose)) {
+            setPose(pose);
         }
 
         String[] newHolograms = config.hologramTexts(viewer).stream()

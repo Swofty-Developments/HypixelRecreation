@@ -29,8 +29,8 @@ public class NPCEntityImpl extends EntityCreature implements NPCViewable {
     private List<HypixelPlayer> inRangeOf = Collections.synchronizedList(new ArrayList<>());
     private final String username;
 
-    private final String skinTexture;
-    private final String skinSignature;
+    private String skinTexture;
+    private String skinSignature;
     private String[] holograms;
     private Pos lastHologramPosition;
 
@@ -139,13 +139,14 @@ public class NPCEntityImpl extends EntityCreature implements NPCViewable {
             lastHologramPosition = npcPosition;
         }
 
-        if (!getPose().equals(config.pose(viewer))) {
-            setPose(config.pose(viewer));
+        EntityPose pose = config.pose(viewer);
+        if (!getPose().equals(pose)) {
+            setPose(pose);
             viewer.sendPacket(new EntityMetaDataPacket(
                 getEntityId(),
                 Map.of(
                     MetadataDef.POSE.index(),
-                    Metadata.Pose(config.pose(viewer))
+                    Metadata.Pose(pose)
                 )
             ));
         }
@@ -175,6 +176,8 @@ public class NPCEntityImpl extends EntityCreature implements NPCViewable {
                     )
                 );
             });
+            this.skinTexture = actualSkinTexture;
+            this.skinSignature = actualSkinSignature;
         }
     }
 }
