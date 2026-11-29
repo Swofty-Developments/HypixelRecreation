@@ -21,11 +21,11 @@ public class EndpointGetTrackedItem implements RedisMessageHandler<
     public TrackedItemRetrieveProtocol.TrackedItemResponse handle(TrackedItemRetrieveProtocol.TrackedItemRetrieveMessage messageObject, RedisMessageContext context) {
         UUID itemUUID = messageObject.itemUUID();
 
-        if (!new TrackedItemsDatabase(itemUUID).exists()) {
+        TrackedItem item = new TrackedItemsDatabase(itemUUID).get();
+        if (item == null) {
             throw new RuntimeException("Attempted to get a tracked item that does not exist.");
         }
 
-        TrackedItem item = new TrackedItemsDatabase(itemUUID).get();
         return new TrackedItemRetrieveProtocol.TrackedItemResponse(item, true, null);
     }
 }
