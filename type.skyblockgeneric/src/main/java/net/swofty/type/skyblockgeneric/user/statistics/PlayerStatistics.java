@@ -689,7 +689,6 @@ public class PlayerStatistics {
         missionLoop();
         statisticsLoop();
         experiencedStatisticsLoop();
-        speedLoop();
     }
 
     public static void experiencedStatisticsLoop() {
@@ -736,23 +735,44 @@ public class PlayerStatistics {
         scheduler.submitTask(() -> {
             SkyBlockGenericLoader.getLoadedPlayers().forEach(player -> {
                 SkyBlockActionBar actionBar = SkyBlockActionBar.getFor(player);
+                ItemStatistics statistics = player.getStatistics().allStatistics();
+                float maxHealth = player.getMaxHealth(statistics);
+                double defense = statistics.getOverall(ItemStatistic.DEFENSE);
+                float maxMana = (float) (100 + statistics.getOverall(ItemStatistic.INTELLIGENCE));
 
                 float absorption = player.getAdditionalHearts();
                 int hearts = Math.round(player.getHealth() + absorption);
-                int maxHearts = Math.round(player.getMaxHealth());
+                int maxHearts = Math.round(maxHealth);
                 actionBar.setDefaultDisplay(SkyBlockActionBar.BarSection.HEALTH, absorption > 0.0f
                         ? Text.of("<6>{}/{}❤", hearts, maxHearts)
                         : Text.of("<c>{}/{}❤", hearts, maxHearts));
                 actionBar.setDefaultDisplay(SkyBlockActionBar.BarSection.DEFENSE,
-                        player.getDefense() == 0 ? Text.empty()
-                                : Text.of("<a>{}❈ Defense", Math.round(player.getDefense())));
+                        defense == 0 ? Text.empty()
+                                : Text.of("<a>{}❈ Defense", Math.round(defense)));
                 actionBar.setDefaultDisplay(SkyBlockActionBar.BarSection.MANA,
-                        Text.of("<b>{}/{}✎ Mana", Math.round(player.getMana()), Math.round(player.getMaxMana())));
+                        Text.of("<b>{}/{}✎ Mana", Math.round(player.getMana()), Math.round(maxMana)));
+
+                updateMovementSpeed(player, statistics);
 
                 player.sendActionBar(actionBar.render());
             });
             return TaskSchedule.tick(4);
         }, ExecutionType.TICK_END);
+    }
+
+    private static void updateMovementSpeed(SkyBlockPlayer player, ItemStatistics statistics) {
+        if (player.isSpeedManaged()) return;
+        double speed = statistics.getOverall(ItemStatistic.SPEED);
+        player.getAttribute(Attribute.MOVEMENT_SPEED).setBaseValue((float) (speed / 1000));
+    }
+
+    public static void speedLoop() {
+        Scheduler scheduler = MinecraftServer.getSchedulerManager();
+        scheduler.submitTask(() -> {
+            SkyBlockGenericLoader.getLoadedPlayers().forEach(player ->
+                    Thread.startVirtualThread(() -> updateMovementSpeed(player, player.getStatistics().allStatistics())));
+            return TaskSchedule.tick(4);
+        });
     }
 
     public static void statisticsLoop() {
@@ -764,20 +784,6 @@ public class PlayerStatistics {
                 });
             });
             return TaskSchedule.seconds(2);
-        });
-    }
-
-    public static void speedLoop() {
-        Scheduler scheduler = MinecraftServer.getSchedulerManager();
-        scheduler.submitTask(() -> {
-            SkyBlockGenericLoader.getLoadedPlayers().forEach(player -> {
-                Thread.startVirtualThread(() -> {
-                    double speed = player.getStatistics().allStatistics().getOverall(ItemStatistic.SPEED);
-                    if (player.isSpeedManaged()) return; // if the Speed is currently managed by another source, don't override it
-                    player.getAttribute(Attribute.MOVEMENT_SPEED).setBaseValue((float) (speed / 1000));
-                });
-            });
-            return TaskSchedule.tick(4);
         });
     }
 
