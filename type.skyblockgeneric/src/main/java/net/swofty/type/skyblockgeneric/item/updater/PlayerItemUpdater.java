@@ -17,6 +17,7 @@ import net.swofty.commons.skyblock.item.attribute.ItemAttribute;
 import net.swofty.commons.skyblock.item.attribute.attributes.ItemAttributeGemData;
 import net.swofty.commons.skyblock.item.attribute.attributes.ItemAttributePotionData;
 import net.swofty.type.skyblockgeneric.SkyBlockGenericLoader;
+import net.swofty.type.skyblockgeneric.data.SkyBlockDataHandler;
 import net.swofty.type.skyblockgeneric.item.ItemAttributeHandler;
 import net.swofty.type.generic.gui.inventory.ItemStacks;
 import net.swofty.type.skyblockgeneric.item.ItemLore;
@@ -28,16 +29,16 @@ import net.swofty.type.skyblockgeneric.item.components.TrackedUniqueComponent;
 import net.swofty.type.skyblockgeneric.potion.PotionEffectType;
 import net.swofty.type.skyblockgeneric.user.SkyBlockPlayer;
 import org.json.JSONObject;
+import org.tinylog.Logger;
 
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 
 public class PlayerItemUpdater {
+    private static final Tag<Boolean> UPDATE_QUEUED = Tag.<Boolean>Transient("skyblock-item-update-queued").defaultValue(false);
+
     public static ItemStack.Builder playerUpdate(SkyBlockPlayer player, ItemStack stack) {
         return playerUpdateFull(player, stack, false).getValue();
     }
@@ -181,35 +182,44 @@ public class PlayerItemUpdater {
 
     public static void updateLoop(Scheduler scheduler) {
         scheduler.submitTask(() -> {
-            List<CompletableFuture<Void>> futures = new ArrayList<>();
-
-            SkyBlockGenericLoader.getLoadedPlayers().forEach(player -> {
-                futures.add(CompletableFuture.runAsync(() -> {
-                    PlayerItemOrigin.OriginCache cache = PlayerItemOrigin.getFromCache(player.getUuid());
-
-                    Arrays.stream(PlayerItemOrigin.values()).forEach(origin -> {
-                        if (!origin.shouldBeLooped()) return;
-
-                        ItemStack item = origin.getStack(player);
-                        if (item == null || item.isAir()) {
-                            cache.put(origin, new SkyBlockItem(Material.AIR));
-                            return;
-                        }
-
-                        Map.Entry<SkyBlockItem, ItemStack.Builder> builder = playerUpdateFull(player, item, true);
-                        cache.put(origin, builder.getKey());
-                        origin.setStack(player, builder.getValue().build());
-                    });
-
-                    PlayerItemOrigin.setCache(player.getUuid(), cache);
-                }));
-            });
-
-            // Wait for all futures to complete, do it async so they're at the same time
-            CompletableFuture.allOf(futures.toArray(new CompletableFuture[0])).join();
-
+            SkyBlockGenericLoader.getLoadedPlayers().forEach(PlayerItemUpdater::scheduleUpdate);
             return TaskSchedule.tick(10);
         });
+    }
+
+    static void scheduleUpdate(SkyBlockPlayer player) {
+        if (player.getTag(UPDATE_QUEUED)) return;
+        player.setTag(UPDATE_QUEUED, true);
+        player.scheduler().scheduleNextTick(() -> {
+            try {
+                if (!player.isOnline() || player.getInstance() == null || SkyBlockDataHandler.getUser(player) == null) return;
+                updatePlayer(player);
+            } catch (Exception exception) {
+                Logger.error(exception, "Failed to update items for player {}", player.getUuid());
+            } finally {
+                player.setTag(UPDATE_QUEUED, false);
+            }
+        });
+    }
+
+    static void updatePlayer(SkyBlockPlayer player) {
+        PlayerItemOrigin.OriginCache cache = PlayerItemOrigin.getFromCache(player.getUuid());
+        for (PlayerItemOrigin origin : PlayerItemOrigin.values()) {
+            if (!origin.shouldBeLooped()) continue;
+
+            ItemStack item = origin.getStack(player);
+            if (item == null || item.isAir()) {
+                if (cache.get(origin).getMaterial() != Material.AIR) {
+                    cache.put(origin, new SkyBlockItem(Material.AIR));
+                }
+                continue;
+            }
+
+            Map.Entry<SkyBlockItem, ItemStack.Builder> result = playerUpdateFull(player, item, true);
+            cache.put(origin, result.getKey());
+            ItemStack updated = result.getValue().build();
+            if (!item.equals(updated)) origin.setStack(player, updated);
+        }
     }
 
     /**
