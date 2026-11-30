@@ -44,16 +44,17 @@ public class NPCVillagerEntityImpl extends EntityCreature implements NPCViewable
         setAutoViewable(false);
         setNoGravity(true);
 
+        Instance instance = config.instance(viewer);
         PlayerHolograms.ExternalPlayerHologram holo = PlayerHolograms.ExternalPlayerHologram.builder()
             .pos(pos.add(0, getBoundingBox().height() - 0.1f, 0))
             .text(holograms)
             .player(viewer)
-            .instance(config.instance())
+            .instance(instance)
             .build();
 
         this.holo = holo;
         PlayerHolograms.addExternalPlayerHologram(holo);
-        setInstance(config.instance(), pos);
+        setInstance(instance, pos);
         addViewer(viewer);
         setPose(config.pose(viewer));
     }
@@ -113,8 +114,9 @@ public class NPCVillagerEntityImpl extends EntityCreature implements NPCViewable
             lastHologramPosition = npcPosition;
         }
 
-        if (!getPose().equals(config.pose(viewer))) {
-            setPose(config.pose(viewer));
+        EntityPose pose = config.pose(viewer);
+        if (!getPose().equals(pose)) {
+            setPose(pose);
         }
 
         String[] newHolograms = config.hologramTexts(viewer).stream()

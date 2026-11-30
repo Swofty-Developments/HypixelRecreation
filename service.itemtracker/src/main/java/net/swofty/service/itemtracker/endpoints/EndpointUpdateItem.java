@@ -1,12 +1,14 @@
 package net.swofty.service.itemtracker.endpoints;
 
+import com.mongodb.MongoWriteException;
 import net.swofty.commons.TrackedItem;
 import net.swofty.commons.protocol.objects.itemtracker.TrackedItemUpdateProtocol;
+import net.swofty.commons.redis.RedisMessageContext;
 import net.swofty.commons.redis.RedisMessageHandler;
 import net.swofty.service.itemtracker.TrackedItemsDatabase;
+import net.swofty.service.itemtracker.TrackedItemsDatabase.TrackedItemSnapshot;
 
 import java.util.UUID;
-import net.swofty.commons.redis.RedisMessageContext;
 
 public class EndpointUpdateItem implements RedisMessageHandler<
         TrackedItemUpdateProtocol.TrackedItemUpdateMessage,
@@ -25,19 +27,37 @@ public class EndpointUpdateItem implements RedisMessageHandler<
         String itemType = messageObject.itemType();
 
         Thread.startVirtualThread(() -> {
-            if (!new TrackedItemsDatabase(itemUUID).exists()) {
-                TrackedItem item = TrackedItem.newTrackedItem(
+            TrackedItemsDatabase database = new TrackedItemsDatabase(itemUUID);
+            TrackedItemSnapshot snapshot = database.getSnapshot();
+            if (snapshot == null) {
+                TrackedItem newItem = TrackedItem.newTrackedItem(
                         itemUUID,
                         attachedPlayerUUID,
                         attachedPlayerProfile,
                         itemType,
                         TrackedItemsDatabase.getNumberMade(itemType)
                 );
-                new TrackedItemsDatabase(itemUUID).insertOrUpdate(item);
-            } else {
-                TrackedItem item = new TrackedItemsDatabase(itemUUID).get();
+                try {
+                    if (database.insertIfAbsent(newItem)) return;
+                } catch (MongoWriteException exception) {
+                    if (exception.getCode() != 11000) throw exception;
+                }
+                snapshot = database.getSnapshot();
+            }
+
+            while (snapshot != null) {
+                TrackedItem item = snapshot.item();
+                int previousLogCount = item.getAttachedPlayers().size();
+                String previousLastLog = previousLogCount == 0 ? null
+                        : snapshot.serializedOwnershipLogs().getLast();
                 item.addOrUpdateAttachedPlayer(attachedPlayerUUID, attachedPlayerProfile);
-                new TrackedItemsDatabase(itemUUID).insertOrUpdate(item);
+                TrackedItem.PlayerOwnershipLog lastLog = item.getAttachedPlayers().getLast();
+                boolean updated = item.getAttachedPlayers().size() == previousLogCount
+                        ? database.updateOwnershipLog(previousLogCount - 1, previousLogCount,
+                                previousLastLog, lastLog.toJson())
+                        : database.appendOwnershipLog(previousLogCount, previousLastLog, lastLog.toJson());
+                if (updated) return;
+                snapshot = database.getSnapshot();
             }
         });
 

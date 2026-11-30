@@ -91,13 +91,11 @@ public abstract class HypixelNPC {
 
         synchronized (cache) {
             HypixelNPC.getRegisteredNPCs().forEach((npc) -> {
-                // If the main username can't be used (over 16 chars), use a blank space instead and use holograms for all lines
-                boolean playerHasNPC = cache.getEntityImpls().containsKey(npc);
+                Entity entity = cache.get(npc);
+                NPCConfiguration config = npc.getParameters();
+                Instance npcInstance = config.instance(player);
 
-                if (!playerHasNPC) {
-                    NPCConfiguration config = npc.getParameters();
-                    Instance npcInstance = config.instance();
-
+                if (entity == null) {
                     // Prevent NPCs from spawning into instances that have already been unregistered.
                     if (npcInstance != null && !MinecraftServer.getInstanceManager().getInstances().contains(npcInstance)) {
                         Logger.warn(
@@ -110,6 +108,7 @@ public abstract class HypixelNPC {
                         return;
                     }
 
+                    if (npcInstance != player.getInstance()) return;
                     if (!config.visible(player)) return;
 
                     String[] holograms = config.hologramTexts(player).stream()
@@ -119,7 +118,6 @@ public abstract class HypixelNPC {
                     Pos position = config.position(player);
 
                     String username = holograms[holograms.length - 1];
-                    Entity entity;
 
                     switch (config) {
                         case HumanConfiguration humanConfig -> entity = new NPCEntityImpl(
@@ -146,16 +144,7 @@ public abstract class HypixelNPC {
                     return;
                 }
 
-                Entity entity = cache.get(npc);
-                NPCConfiguration config = npc.getParameters();
-
-                if (!config.visible(player)) {
-                    entity.remove();
-                    cache.remove(npc);
-                    return;
-                }
-
-                if (entity.getInstance() != config.instance(player)) {
+                if (npcInstance != player.getInstance() || entity.getInstance() != npcInstance || !config.visible(player)) {
                     entity.remove();
                     cache.remove(npc);
                     return;
@@ -166,40 +155,43 @@ public abstract class HypixelNPC {
                     Logger.error("Entity for NPC {} does not implement NPCViewable, skipping update", npc.getName(player));
                     return;
                 }
-                npcViewable.updateNPC();
 
                 Pos playerPosition = player.getPosition();
-                double entityDistance = playerPosition.distance(npcPosition);
-                boolean isLookingNPC = config.looking(player)
-                        && !npcViewable.getMovementController().isMoving()
-                        && player.getGameMode() != GameMode.SPECTATOR;
+                double entityDistanceSquared = playerPosition.distanceSquared(npcPosition);
 
                 // Get inRangeOf list based on entity type
                 List<HypixelPlayer> inRange = npcViewable.getInRangeOf();
-                if (entityDistance <= SPAWN_DISTANCE) {
-                    if (!inRange.contains(player)) {
-                        inRange.add(player);
-                        entity.updateNewViewer(player);
+                if (entityDistanceSquared > SPAWN_DISTANCE * SPAWN_DISTANCE) {
+                    // Finish visible transitions and keep walking NPC holograms in sync.
+                    if (inRange.contains(player)
+                            || playerPosition.distanceSquared(entity.getPosition()) <= SPAWN_DISTANCE * SPAWN_DISTANCE
+                            || npcViewable.getMovementController().isMoving()) {
+                        npcViewable.updateNPC();
                     }
-
-                    if (isLookingNPC) {
-                        if (entityDistance <= LOOK_DISTANCE) {
-                            cache.setLookingAtPlayer(npc);
-                            entity.lookAt(player);
-                        } else if (cache.stopLookingAtPlayer(npc)) {
-                            // over the distance, reset back to default rotation
-                            Pos defaultPosition = config.position(player);
-                            entity.setView(defaultPosition.yaw(), defaultPosition.pitch());
-                        }
-                    }
-                } else {
-                    if (inRange.contains(player)) {
-                        inRange.remove(player);
+                    if (inRange.remove(player)) {
                         entity.updateOldViewer(player);
                         if (cache.stopLookingAtPlayer(npc)) {
-                            Pos defaultPosition = config.position(player);
-                            entity.setView(defaultPosition.yaw(), defaultPosition.pitch());
+                            entity.setView(npcPosition.yaw(), npcPosition.pitch());
                         }
+                    }
+                    return;
+                }
+
+                npcViewable.updateNPC();
+                if (!inRange.contains(player)) {
+                    inRange.add(player);
+                    entity.updateNewViewer(player);
+                }
+
+                boolean isLookingNPC = config.looking(player)
+                        && !npcViewable.getMovementController().isMoving()
+                        && player.getGameMode() != GameMode.SPECTATOR;
+                if (isLookingNPC) {
+                    if (entityDistanceSquared <= LOOK_DISTANCE * LOOK_DISTANCE) {
+                        cache.setLookingAtPlayer(npc);
+                        entity.lookAt(player);
+                    } else if (cache.stopLookingAtPlayer(npc)) {
+                        entity.setView(npcPosition.yaw(), npcPosition.pitch());
                     }
                 }
             });

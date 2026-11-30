@@ -79,3 +79,8 @@ server/proxy/ViaLoader/
 store/.next
 store/node_modules
 store/next-env.d.ts
+
+### Local work ###
+/PERFORMANCE_CHECKLIST.local.md
+/PENDING.md
+/CONTEXT.md

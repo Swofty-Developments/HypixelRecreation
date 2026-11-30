@@ -1,5 +1,6 @@
 package net.swofty.type.skyblockgeneric.region;
 
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 import net.minestom.server.coordinate.Point;
@@ -23,6 +24,7 @@ import java.util.Random;
 @Setter
 public class SkyBlockRegion {
     private static final Map<String, SkyBlockRegion> REGION_CACHE = new HashMap<>();
+    private static volatile SkyBlockRegion[] regionSnapshot = new SkyBlockRegion[0];
 
     private final String name;
     private Pos firstLocation;
@@ -30,25 +32,53 @@ public class SkyBlockRegion {
     private RegionType type;
     private ServerType serverType;
 
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private volatile int[] cachedBounds;
+
     public SkyBlockRegion(String name, Pos firstLocation, Pos secondLocation, RegionType type, ServerType serverType) {
         this.name = name.toLowerCase();
         this.firstLocation = firstLocation;
         this.secondLocation = secondLocation;
         this.type = type;
         this.serverType = serverType;
+        updateBounds();
+    }
+
+    public synchronized void setFirstLocation(Pos firstLocation) {
+        this.firstLocation = firstLocation;
+        updateBounds();
+    }
+
+    public synchronized void setSecondLocation(Pos secondLocation) {
+        this.secondLocation = secondLocation;
+        updateBounds();
+    }
+
+    private void updateBounds() {
+        cachedBounds = firstLocation == null || secondLocation == null ? null : new int[]{
+                Math.min(firstLocation.blockX(), secondLocation.blockX()),
+                Math.max(firstLocation.blockX(), secondLocation.blockX()),
+                Math.min(firstLocation.blockY(), secondLocation.blockY()),
+                Math.max(firstLocation.blockY(), secondLocation.blockY()),
+                Math.min(firstLocation.blockZ(), secondLocation.blockZ()),
+                Math.max(firstLocation.blockZ(), secondLocation.blockZ())
+        };
+        cachedVolume = -1;
     }
 
     public void save() {
         RegionCatalog.save(this);
         REGION_CACHE.put(name, this);
+        updateRegionSnapshot();
     }
 
     public Pos getRandomPosition() {
-        List<Integer> bounds = getBounds();
+        int[] bounds = cachedBounds;
 
-        int xMin = bounds.get(0), xMax = bounds.get(1);
-        int yMin = bounds.get(2), yMax = bounds.get(3);
-        int zMin = bounds.get(4), zMax = bounds.get(5);
+        int xMin = bounds[0], xMax = bounds[1];
+        int yMin = bounds[2], yMax = bounds[3];
+        int zMin = bounds[4], zMax = bounds[5];
 
         Random random = new Random();
 
@@ -91,6 +121,7 @@ public class SkyBlockRegion {
 
     public void delete() {
         REGION_CACHE.remove(name);
+        updateRegionSnapshot();
         RegionCatalog.delete(name);
     }
 
@@ -125,7 +156,7 @@ public class SkyBlockRegion {
 
     public static SkyBlockRegion getRandomRegionOfType(RegionType type) {
         List<SkyBlockRegion> regions = new ArrayList<>();
-        for (SkyBlockRegion region : getRegions()) {
+        for (SkyBlockRegion region : regionSnapshot) {
             if (region.getType() == type)
                 regions.add(region);
         }
@@ -135,24 +166,29 @@ public class SkyBlockRegion {
         return regions.get(index);
     }
 
-    private long cachedVolume = -1;
+    private volatile long cachedVolume = -1;
 
     public long getVolume() {
-        if (cachedVolume == -1) {
-            List<Integer> bounds = getBounds();
-            long x = (long) bounds.get(1) - bounds.get(0) + 1;
-            long y = (long) bounds.get(3) - bounds.get(2) + 1;
-            long z = (long) bounds.get(5) - bounds.get(4) + 1;
-            cachedVolume = x * y * z;
+        long volume = cachedVolume;
+        if (volume != -1) return volume;
+
+        synchronized (this) {
+            if (cachedVolume == -1) {
+                int[] bounds = cachedBounds;
+                long x = (long) bounds[1] - bounds[0] + 1;
+                long y = (long) bounds[3] - bounds[2] + 1;
+                long z = (long) bounds[5] - bounds[4] + 1;
+                cachedVolume = x * y * z;
+            }
+            return cachedVolume;
         }
-        return cachedVolume;
     }
 
     public static SkyBlockRegion getRegionOfPosition(Pos position) {
         SkyBlockRegion smallest = null;
         long smallestVolume = Long.MAX_VALUE;
 
-        for (SkyBlockRegion region : getRegions()) {
+        for (SkyBlockRegion region : regionSnapshot) {
             if (!region.insideRegion(position))
                 continue;
 
@@ -171,25 +207,20 @@ public class SkyBlockRegion {
     }
 
     public boolean insideRegion(Pos location) {
-        List<Integer> bounds = getBounds();
-        double x = location.x();
-        double y = location.y();
-        double z = location.z();
-        if (firstLocation == null)
-            return false;
-        return x >= (double) bounds.get(0) && x <= (double) bounds.get(1) &&
-            y >= (double) bounds.get(2) && y <= (double) bounds.get(3) &&
-            z >= (double) bounds.get(4) && z <= (double) bounds.get(5);
+        int[] bounds = cachedBounds;
+        double x = location.x(), y = location.y(), z = location.z();
+        return x >= bounds[0] && x <= bounds[1] &&
+            y >= bounds[2] && y <= bounds[3] &&
+            z >= bounds[4] && z <= bounds[5];
     }
 
     public List<Integer> getBounds() {
-        int sx = Math.min(firstLocation.blockX(), secondLocation.blockX()),
-            ex = Math.max(firstLocation.blockX(), secondLocation.blockX()),
-            sy = Math.min(firstLocation.blockY(), secondLocation.blockY()),
-            ey = Math.max(firstLocation.blockY(), secondLocation.blockY()),
-            sz = Math.min(firstLocation.blockZ(), secondLocation.blockZ()),
-            ez = Math.max(firstLocation.blockZ(), secondLocation.blockZ());
-        return Arrays.asList(sx, ex, sy, ey, sz, ez);
+        int[] bounds = cachedBounds;
+        return Arrays.asList(bounds[0], bounds[1], bounds[2], bounds[3], bounds[4], bounds[5]);
+    }
+
+    private static void updateRegionSnapshot() {
+        regionSnapshot = REGION_CACHE.values().toArray(SkyBlockRegion[]::new);
     }
 
     public static void cacheRegions() {
@@ -214,6 +245,7 @@ public class SkyBlockRegion {
             new Pos(0, 0, 0),
             RegionType.THE_GARDEN,
             ServerType.SKYBLOCK_GARDEN));
+        updateRegionSnapshot();
     }
 
     public static SkyBlockRegion getIslandRegion() {

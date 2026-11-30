@@ -9,6 +9,7 @@ import net.swofty.type.skyblockgeneric.user.SkyBlockPlayer;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
 
@@ -29,7 +30,7 @@ public enum PlayerItemOrigin {
         player.getInventory().setItemStack((Integer) entry.getValue(), entry.getKey());
     }, false);
 
-    private final static Map<UUID, OriginCache> cache = new HashMap<>();
+    private final static Map<UUID, OriginCache> cache = new ConcurrentHashMap<>();
 
     private final Function<Map.Entry<SkyBlockPlayer, Object>, ItemStack> retriever;
     private final BiConsumer<SkyBlockPlayer, Map.Entry<ItemStack, Object>> setter;
@@ -58,9 +59,7 @@ public enum PlayerItemOrigin {
     }
 
     public static OriginCache getFromCache(UUID uuid) {
-        if (!cache.containsKey(uuid))
-            cache.put(uuid, new OriginCache(new HashMap<>()));
-        return cache.get(uuid);
+        return cache.computeIfAbsent(uuid, _ -> new OriginCache(new HashMap<>()));
     }
 
     public static void setCache(UUID uuid, OriginCache cache) {
@@ -72,13 +71,11 @@ public enum PlayerItemOrigin {
     }
 
     public record OriginCache(HashMap<PlayerItemOrigin, SkyBlockItem> cache) {
-        public @NonNull SkyBlockItem get(PlayerItemOrigin origin) {
-            if (!cache.containsKey(origin))
-                return new SkyBlockItem(ItemStack.AIR);
-            return cache.get(origin);
+        public synchronized @NonNull SkyBlockItem get(PlayerItemOrigin origin) {
+            return cache.computeIfAbsent(origin, _ -> new SkyBlockItem(ItemStack.AIR));
         }
 
-        public void put(PlayerItemOrigin origin, SkyBlockItem item) {
+        public synchronized void put(PlayerItemOrigin origin, SkyBlockItem item) {
             cache.put(origin, item);
         }
     }

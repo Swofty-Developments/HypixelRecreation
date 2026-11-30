@@ -17,8 +17,9 @@ public class ActionPlayerItemPickup implements HypixelEventClass {
     public void run(PlayerMoveEvent event) {
         final SkyBlockPlayer player = (SkyBlockPlayer) event.getPlayer();
 
-        DroppedItemEntityImpl.getDroppedItems().computeIfPresent(player, (unused, list) -> {
-            list.forEach(item -> {
+        var items = DroppedItemEntityImpl.getDroppedItems().get(player);
+        if (items != null) {
+            items.forEach(item -> {
                 if (item.isRemoved() || !item.isPickable()) return;
                 if (!ItemPickup.isWithinRange(player, item)) return;
 
@@ -36,7 +37,6 @@ public class ActionPlayerItemPickup implements HypixelEventClass {
                 }
                 item.remove();
             });
-            return list;
-        });
+        }
     }
 }

@@ -6,6 +6,7 @@ import net.swofty.type.generic.event.EventNodes;
 import net.swofty.type.generic.event.HypixelEventClass;
 import net.swofty.type.generic.event.phase.EventPhase;
 import net.swofty.type.generic.event.phase.PhasedEvent;
+import net.swofty.type.skyblockgeneric.entity.DroppedItemEntityImpl;
 import net.swofty.type.skyblockgeneric.event.actions.player.ActionPlayerStrayTooFar;
 import net.swofty.type.skyblockgeneric.item.updater.PlayerItemOrigin;
 import net.swofty.type.skyblockgeneric.server.eventcaller.CustomEventCaller;
@@ -19,7 +20,7 @@ public class ActionPlayerClearSkyBlockCache implements HypixelEventClass {
     public void run(PlayerDisconnectEvent event) {
         final SkyBlockPlayer player = (SkyBlockPlayer) event.getPlayer();
 
-        // remove from caches
+        DroppedItemEntityImpl.clearDroppedItems(player);
         SkyBlockScoreboard.removeCache(player);
         player.getPetData().updatePetEntityImpl(null);
         PlayerItemOrigin.clearCache(player.getUuid());

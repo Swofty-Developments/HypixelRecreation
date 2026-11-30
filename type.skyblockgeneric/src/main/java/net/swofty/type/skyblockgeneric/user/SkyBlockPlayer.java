@@ -27,6 +27,7 @@ import net.swofty.commons.skyblock.item.ItemType;
 import net.swofty.commons.skyblock.item.Rarity;
 import net.swofty.commons.skyblock.item.UnderstandableSkyBlockItem;
 import net.swofty.commons.skyblock.statistics.ItemStatistic;
+import net.swofty.commons.skyblock.statistics.ItemStatistics;
 import net.swofty.commons.text.Text;
 import net.swofty.type.generic.HypixelConst;
 import net.swofty.type.generic.data.HypixelDataHandler;
@@ -1075,8 +1076,11 @@ public class SkyBlockPlayer extends HypixelPlayer {
     }
 
     public float getMaxHealth() {
-        PlayerStatistics statistics = this.getStatistics();
-        float maxHealth = statistics.allStatistics().getOverall(ItemStatistic.HEALTH).floatValue();
+        return getMaxHealth(getStatistics().allStatistics());
+    }
+
+    public float getMaxHealth(ItemStatistics statistics) {
+        float maxHealth = statistics.getOverall(ItemStatistic.HEALTH).floatValue();
         MaxHealthValueUpdateEvent event = new MaxHealthValueUpdateEvent(this, maxHealth);
         SkyBlockValueEvent.callValueUpdateEvent(event);
         return (float) event.getValue();
