@@ -29,8 +29,43 @@ env:
   LOG_TAIL: '80'
 
 jobs:
+  startup-checks:
+    name: Startup diagnostics and installer regressions
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GOMAXPROCS: '2'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: setup/go.mod
+          cache-dependency-path: setup/go.sum
+      - name: Race and static checks
+        working-directory: setup
+        run: |
+          go test -race ./...
+          go vet ./...
+      - name: Verify checked startup and read-only doctor with one container
+        working-directory: setup
+        env:
+          HYPIXEL_STARTUP_DOCKER_TEST: '1'
+        run: go test ./internal/installer -run '^TestCheckedStartupWithDocker$' -v -count=1
+      - name: Build documentation
+        run: |
+          npm ci --prefix website --no-audit --no-fund
+          npm run build --prefix website
+      - name: Check supported installer builds
+        working-directory: setup
+        run: |
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            GOOS="${target%/*}" GOARCH="${target#*/}" CGO_ENABLED=0 \
+              go build -o "$RUNNER_TEMP/installer-${target%/*}-${target#*/}" ./cmd/skyblock-installer
+          done
+
   boot:
     name: Install through the installer and boot every server type
+    needs: startup-checks
     runs-on: ubuntu-latest
     timeout-minutes: 120
 
@@ -61,10 +96,6 @@ jobs:
           cache-dependency-path: |
             setup/go.mod
             setup/go.sum
-
-      - name: Test startup checks and Compose generation
-        working-directory: setup
-        run: go test ./...
 
       - name: Build the installer
         working-directory: setup
@@ -373,6 +404,15 @@ jobs:
               docker logs "$id" > "$LOG_DIR/$name.log" 2>&1 || true
             fi
           done
+
+      - name: Collect redacted startup diagnosis
+        if: always()
+        run: |
+          mkdir -p "$LOG_DIR"
+          if [ -x "$RUNNER_TEMP/skyblock-installer" ] && [ -d "$INSTALL_DIR" ]; then
+            "$RUNNER_TEMP/skyblock-installer" --doctor --dir "$INSTALL_DIR" \
+              --report "$LOG_DIR/startup-report.txt" || true
+          fi
 
       - name: Upload container logs
         if: always()
