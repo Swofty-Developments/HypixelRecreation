@@ -431,7 +431,9 @@ func (m Model) updateDashboard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "Stop all":
 		return m.startComposeRun("Stopping containers", "stop")
 	case "Rebuild and update":
-		return m.startComposeRun("Rebuilding images", "build", "--no-cache")
+		return m.startRun("Rebuilding and checking startup", func(r *installer.Runner) error {
+			return r.Reconfigure(context.Background(), m.cfg)
+		})
 	case "Configure servers/services":
 		m.cfg.Reinstall = false
 		m.configureMulti("Select servers", allServerOptions(), m.cfg.Servers, true)
