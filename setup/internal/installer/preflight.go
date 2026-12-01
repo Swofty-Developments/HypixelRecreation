@@ -142,8 +142,9 @@ func (r *Runner) preflight(ctx context.Context, dir string, building, starting b
 		r.emit("Warning: recommended Docker RAM for this selection is %d MiB", estimate.RecommendedMB)
 	}
 
-	// Check the daemon's kernel, not the macOS/Windows client kernel.
-	if !mongoKernelCompatible(info.KernelVersion) {
+	// Check the daemon's kernel only when the bundled database is selected.
+	_, usesMongo := project.Services["mongodb"]
+	if usesMongo && !mongoKernelCompatible(info.KernelVersion) {
 		return project, fmt.Errorf("MongoDB 8.0.9 kernel compatibility check failed for Docker kernel %s (unsafe range: 6.19 through 7.0.13; unrecognized versions require manual verification). Use a compatible daemon kernel before starting. Existing database volumes have not been changed", info.KernelVersion)
 	}
 	endpoint := os.Getenv("DOCKER_HOST")
@@ -154,11 +155,11 @@ func (r *Runner) preflight(ctx context.Context, dir string, building, starting b
 	}
 	localKernel, _ := os.ReadFile("/proc/sys/kernel/osrelease")
 	local := runtime.GOOS == "linux" && strings.HasPrefix(endpoint, "unix://") && strings.TrimSpace(string(localKernel)) == info.KernelVersion
-	if local && arch == "amd64" {
+	if usesMongo && local && arch == "amd64" {
 		if data, err := os.ReadFile("/proc/cpuinfo"); err == nil && !strings.Contains(" "+strings.Join(strings.Fields(string(data)), " ")+" ", " avx ") {
 			return project, fmt.Errorf("MongoDB 8 requires an AVX-capable CPU exposed to Docker; enable AVX passthrough in the VM or use a compatible host")
 		}
-	} else {
+	} else if usesMongo {
 		r.emit("MongoDB CPU requirements: AVX on amd64; ARMv8.2-A or later on arm64. CPU features cannot be established from this Docker client; database startup will be checked.")
 	}
 

@@ -79,3 +79,18 @@ esac
 		t.Fatal("accepted wrong architecture")
 	}
 }
+
+func TestRedisOnlyStartupDoesNotApplyMongoKernelRestrictions(t *testing.T) {
+	fakeDocker(t, `case "${1:-} ${2:-}" in
+"compose config") printf '%s' '{"services":{"redis":{"image":"redis:test"}}}' ;;
+"info --format") printf '%s' '{"OSType":"linux","Architecture":"amd64","KernelVersion":"6.19.0","MemTotal":16777216000,"NCPU":4}' ;;
+"image inspect") printf '%s' 'linux/amd64' ;;
+esac
+`)
+	t.Setenv("DOCKER_HOST", "tcp://test-daemon:2376")
+	t.Setenv("DOCKER_CONTEXT", "")
+	t.Setenv("DOCKER_DEFAULT_PLATFORM", "")
+	if _, err := NewRunner("").preflight(context.Background(), "", false, true); err != nil {
+		t.Fatal(err)
+	}
+}
