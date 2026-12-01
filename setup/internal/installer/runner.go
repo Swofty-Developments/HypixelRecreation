@@ -195,7 +195,8 @@ func (r *Runner) Reconfigure(ctx context.Context, cfg Config) error {
 	if err := PrepareFiles(cfg); err != nil {
 		return err
 	}
-	if _, err := r.preflight(ctx, cfg.InstallDir, true, !cfg.NoStart); err != nil {
+	project, err := r.preflight(ctx, cfg.InstallDir, true, !cfg.NoStart)
+	if err != nil {
 		return err
 	}
 	if err := DownloadLimboAssets(ctx, cfg.InstallDir, r.Events); err != nil {
@@ -204,7 +205,11 @@ func (r *Runner) Reconfigure(ctx context.Context, cfg Config) error {
 	if err := Compose(ctx, cfg.InstallDir, r.Events, "build", "--pull", "--no-cache", "proxy", "pack_server"); err != nil {
 		return err
 	}
-	return r.Start(ctx, cfg.InstallDir)
+	if cfg.NoStart {
+		r.emit("Skipping container start")
+		return nil
+	}
+	return r.startProject(ctx, cfg.InstallDir, project)
 }
 
 func Compose(ctx context.Context, dir string, events chan<- Event, args ...string) error {

@@ -8,12 +8,17 @@ import (
 
 func TestMongoKernelCompatibility(t *testing.T) {
 	for _, kernel := range []string{"6.8.0-azure", "6.18.9", "7.0.14", "7.1.0", "8.0.0"} {
-		if !mongoKernelCompatible(kernel) {
+		if checkMongoKernel(kernel) != mongoKernelOK {
 			t.Fatalf("rejected %s", kernel)
 		}
 	}
+	for _, kernel := range []string{"7.0.0-1020-azure", "6.19.0-24-generic"} {
+		if checkMongoKernel(kernel) != mongoKernelWarn {
+			t.Fatalf("expected warning for distro-packaged kernel %s", kernel)
+		}
+	}
 	for _, kernel := range []string{"6.19.0", "6.20.0", "7.0.0-generic", "7.0.13", "unknown"} {
-		if mongoKernelCompatible(kernel) {
+		if checkMongoKernel(kernel) != mongoKernelUnsafe {
 			t.Fatalf("accepted %s", kernel)
 		}
 	}
@@ -77,6 +82,37 @@ esac
 	}
 	if err := checkImagePlatform(context.Background(), "", "test:image", "amd64"); err == nil {
 		t.Fatal("accepted wrong architecture")
+	}
+}
+
+func TestSingleArchImageManifestValidation(t *testing.T) {
+	fakeDocker(t, `case "${1:-} ${2:-} ${4:-}" in
+"image inspect "*) exit 1 ;;
+"buildx imagetools --raw") printf '%s' '{"schemaVersion":2,"config":{"digest":"sha256:abc"}}' ;;
+"buildx imagetools --format") printf '%s' 'linux/amd64' ;;
+esac
+`)
+	if err := checkImagePlatform(context.Background(), "", "test:single", "amd64"); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkImagePlatform(context.Background(), "", "test:single", "arm64"); err == nil {
+		t.Fatal("accepted wrong single-arch platform")
+	}
+}
+
+func TestDistroKernelWarnsInsteadOfBlockingPreflight(t *testing.T) {
+	fakeDocker(t, `case "${1:-} ${2:-}" in
+"compose config") printf '%s' '{"services":{"mongodb":{"image":"mongo:8.0.9-noble"}}}' ;;
+"info --format") printf '%s' '{"OSType":"linux","Architecture":"amd64","KernelVersion":"7.0.0-1020-azure","MemTotal":16777216000,"NCPU":4}' ;;
+"image inspect") printf '%s' 'linux/amd64' ;;
+esac
+`)
+	t.Setenv("DOCKER_HOST", "tcp://test-daemon:2376")
+	t.Setenv("DOCKER_CONTEXT", "")
+	t.Setenv("DOCKER_DEFAULT_PLATFORM", "")
+	r := NewRunner("")
+	if _, err := r.preflight(context.Background(), "", false, true); err != nil {
+		t.Fatalf("distro kernel should warn, not fail: %v", err)
 	}
 }
 

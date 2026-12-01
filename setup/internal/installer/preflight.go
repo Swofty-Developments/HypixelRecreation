@@ -83,12 +83,34 @@ func checkPlatform(platform, arch string) error {
 	return nil
 }
 
-func mongoKernelCompatible(kernel string) bool {
+type mongoKernelCheck int
+
+const (
+	mongoKernelOK mongoKernelCheck = iota
+	mongoKernelWarn
+	mongoKernelUnsafe
+)
+
+func checkMongoKernel(kernel string) mongoKernelCheck {
 	var major, minor, patch int
-	if _, err := fmt.Sscanf(kernel, "%d.%d.%d", &major, &minor, &patch); err != nil {
-		return false
+	n, err := fmt.Sscanf(kernel, "%d.%d.%d", &major, &minor, &patch)
+	if err != nil || n < 3 {
+		return mongoKernelUnsafe
 	}
-	return major < 6 || major == 6 && minor < 19 || major == 7 && (minor > 0 || patch >= 14) || major > 7
+	if major < 6 || (major == 6 && minor < 19) || (major == 7 && (minor > 0 || patch >= 14)) || major > 7 {
+		return mongoKernelOK
+	}
+	// Distribution kernels (e.g. Ubuntu/Azure "7.0.0-1020-azure") keep the base
+	// upstream version and carry backported fixes in their numeric ABI suffix.
+	prefix := fmt.Sprintf("%d.%d.%d-", major, minor, patch)
+	if rest, ok := strings.CutPrefix(kernel, prefix); ok && len(rest) > 0 && rest[0] >= '0' && rest[0] <= '9' {
+		return mongoKernelWarn
+	}
+	return mongoKernelUnsafe
+}
+
+func mongoKernelCompatible(kernel string) bool {
+	return checkMongoKernel(kernel) == mongoKernelOK
 }
 
 func (r *Runner) preflight(ctx context.Context, dir string, building, starting bool) (composeProject, error) {
@@ -145,8 +167,16 @@ func (r *Runner) preflight(ctx context.Context, dir string, building, starting b
 
 	// Check the daemon's kernel only when the bundled database is selected.
 	_, usesMongo := project.Services["mongodb"]
-	if usesMongo && !mongoKernelCompatible(info.KernelVersion) {
-		return project, fmt.Errorf("MongoDB 8.0.9 kernel compatibility check failed for Docker kernel %s (unsafe range: 6.19 through 7.0.13; unrecognized versions require manual verification). Use a compatible daemon kernel before starting. Existing database volumes have not been changed", info.KernelVersion)
+	if usesMongo {
+		switch checkMongoKernel(info.KernelVersion) {
+		case mongoKernelUnsafe:
+			if starting {
+				return project, fmt.Errorf("MongoDB 8.0.9 kernel compatibility check failed for Docker kernel %s (unsafe range: 6.19 through 7.0.13; unrecognized versions require manual verification). Use a compatible daemon kernel before starting. Existing database volumes have not been changed", info.KernelVersion)
+			}
+			r.emit("Warning: Docker kernel %s fails the MongoDB 8.0.9 compatibility check (unsafe range: 6.19 through 7.0.13); continuing build-only install without starting containers", info.KernelVersion)
+		case mongoKernelWarn:
+			r.emit("Warning: Docker kernel %s is a distribution-packaged kernel in the 6.19-7.0.13 base range; ensure MongoDB 8.0.9 compatibility fixes are backported (startup will be verified)", info.KernelVersion)
+		}
 	}
 	endpoint := os.Getenv("DOCKER_HOST")
 	if endpoint == "" || os.Getenv("DOCKER_CONTEXT") != "" {
@@ -285,6 +315,9 @@ func checkImagePlatform(ctx context.Context, dir, image, arch string) error {
 		Manifests []struct {
 			Platform struct{ OS, Architecture string }
 		}
+		Config *struct {
+			Digest string `json:"digest"`
+		} `json:"config"`
 	}
 	if err := json.Unmarshal(out, &manifest); err != nil {
 		return err
@@ -292,6 +325,11 @@ func checkImagePlatform(ctx context.Context, dir, image, arch string) error {
 	for _, entry := range manifest.Manifests {
 		if entry.Platform.OS == "linux" && normalizeArchitecture(entry.Platform.Architecture) == arch {
 			return nil
+		}
+	}
+	if len(manifest.Manifests) == 0 && manifest.Config != nil && manifest.Config.Digest != "" {
+		if plat, err := dockerOutput(ctx, dir, "buildx", "imagetools", "inspect", "--format", "{{.Image.OS}}/{{.Image.Architecture}}", image); err == nil {
+			return checkPlatform(strings.TrimSpace(string(plat)), arch)
 		}
 	}
 	return fmt.Errorf("image %s has no verifiable linux/%s manifest; choose a supported native image", image, arch)

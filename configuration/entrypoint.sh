@@ -9,6 +9,7 @@ if [ "$#" -eq 0 ]; then
     # SERVICE_CMD is an argument list, not shell code. Disable pathname expansion.
     set -f
     set -- $SERVICE_CMD
+    set +f
 fi
 
 jar=""

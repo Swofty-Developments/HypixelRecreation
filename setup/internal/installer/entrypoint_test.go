@@ -16,12 +16,16 @@ func TestApplicationEntrypointValidatesOnlyRequiredAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tt := range []struct{ name, command, jar, config, want string }{
-		{"missing command", "", "", "velocity-secret: placeholder\n", "SERVICE_CMD is required"},
-		{"missing JAR", "java -jar ServiceParty.jar", "", "velocity-secret: placeholder\n", "JAR is missing"},
-		{"invalid config", "java -jar ServiceParty.jar", "ServiceParty.jar", "host-name: localhost\n", "missing velocity-secret"},
-		{"game needs assets", "java -Xmx256m -jar HypixelCore.jar SKYBLOCK_HUB", "HypixelCore.jar", "velocity-secret: placeholder\n", "game server requires"},
-		{"service needs no world", "java -jar ServiceParty.jar", "ServiceParty.jar", "velocity-secret: placeholder\n", ""},
+	for _, tt := range []struct {
+		name, command, jar, config, want, wantLaunch string
+		worldAssets                                  bool
+	}{
+		{"missing command", "", "", "velocity-secret: placeholder\n", "SERVICE_CMD is required", "", false},
+		{"missing JAR", "java -jar ServiceParty.jar", "", "velocity-secret: placeholder\n", "JAR is missing", "", false},
+		{"invalid config", "java -jar ServiceParty.jar", "ServiceParty.jar", "host-name: localhost\n", "missing velocity-secret", "", false},
+		{"game needs assets", "java -Xmx256m -jar HypixelCore.jar SKYBLOCK_HUB", "HypixelCore.jar", "velocity-secret: placeholder\n", "game server requires", "", false},
+		{"game with assets launches", "java -Xmx256m -jar HypixelCore.jar SKYBLOCK_HUB", "HypixelCore.jar", "velocity-secret: placeholder\n", "", "launched -Xmx256m -jar HypixelCore.jar SKYBLOCK_HUB", true},
+		{"service needs no world", "java -jar ServiceParty.jar", "ServiceParty.jar", "velocity-secret: placeholder\n", "", "launched -jar ServiceParty.jar", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -31,6 +35,17 @@ func TestApplicationEntrypointValidatesOnlyRequiredAssets(t *testing.T) {
 			}
 			if err := os.WriteFile(filepath.Join(configDir, "config.docker.yml"), []byte(tt.config), 0o644); err != nil {
 				t.Fatal(err)
+			}
+			if tt.worldAssets {
+				if err := os.MkdirAll(filepath.Join(configDir, "world"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(configDir, "world", "hub.polar"), []byte("world"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(configDir, "limbo.schem"), []byte("schem"), 0o644); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if tt.jar != "" {
 				if err := os.WriteFile(filepath.Join(dir, tt.jar), []byte("test jar"), 0o644); err != nil {
@@ -52,7 +67,7 @@ func TestApplicationEntrypointValidatesOnlyRequiredAssets(t *testing.T) {
 					t.Fatal("invalid application was launched")
 				}
 			} else {
-				if err != nil || !strings.Contains(string(out), "launched -jar ServiceParty.jar") {
+				if err != nil || !strings.Contains(string(out), tt.wantLaunch) {
 					t.Fatalf("%s: %v", out, err)
 				}
 				data, _ := os.ReadFile(filepath.Join(dir, "configuration", "config.yml"))

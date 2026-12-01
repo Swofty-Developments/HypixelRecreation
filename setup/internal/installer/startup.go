@@ -196,9 +196,10 @@ func (r *Runner) waitReady(ctx context.Context, dir, name string, project compos
 		}
 		ready := (marker == "" || strings.Contains(string(logs), marker)) && (state.State.Health == nil || state.State.Health.Status == "healthy")
 		if name == "pico_limbo" {
-			proxy := project.Services["proxy"].ContainerName
-			_, err := dockerOutput(deadline, dir, "exec", proxy, "nc", "-z", "-w", "2", "pico_limbo", "65535")
-			ready = ready && err == nil
+			if proxy := project.Services["proxy"].ContainerName; proxy != "" {
+				_, err := dockerOutput(deadline, dir, "exec", proxy, "nc", "-z", "-w", "2", "pico_limbo", "65535")
+				ready = ready && err == nil
+			}
 		}
 		if ready {
 			if readyAt.IsZero() {

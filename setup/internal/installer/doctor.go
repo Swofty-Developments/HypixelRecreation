@@ -146,9 +146,12 @@ func RunDoctor(ctx context.Context, dir string, out io.Writer) (result error) {
 		r.add("INFO", "Selection estimate: %d MiB minimum, %d MiB recommended; not a measurement of free memory", estimate.MinimumMB, estimate.RecommendedMB)
 	}
 	if _, ok := project.Services["mongodb"]; ok {
-		if !mongoKernelCompatible(info.KernelVersion) {
+		switch checkMongoKernel(info.KernelVersion) {
+		case mongoKernelUnsafe:
 			r.add("FAIL", "Daemon kernel fails this deployment's MongoDB 8.0.9 compatibility check. Preserve volumes and consult MongoDB production notes; do not downgrade/delete data")
-		} else {
+		case mongoKernelWarn:
+			r.add("WARN", "Daemon kernel %s is a distribution-packaged kernel in the 6.19-7.0.13 base range; ensure MongoDB 8.0.9 compatibility fixes are backported and verify MongoDB health", info.KernelVersion)
+		default:
 			r.add("PASS", "Daemon kernel passes the bundled MongoDB kernel check")
 		}
 	}
