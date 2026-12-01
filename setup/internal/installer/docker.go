@@ -150,15 +150,6 @@ func DiagnoseContainer(ctx context.Context, name string) (string, []string) {
 		return "no state reported", nil
 	}
 	exitCode := state.ExitCode
-	if state.Status == "running" && inspect.Container.RestartCount > 0 {
-		if code, ok := nextExit(ctx, cli, name, 45*time.Second); ok {
-			exitCode = code
-			if again, err := cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{}); err == nil && again.Container.State != nil {
-				inspect = again
-				state = again.Container.State
-			}
-		}
-	}
 
 	parts := []string{
 		fmt.Sprintf("status %s", state.Status),
@@ -178,31 +169,19 @@ func DiagnoseContainer(ctx context.Context, name string) (string, []string) {
 	return strings.Join(parts, ", "), exitHints(name, exitCode, state.OOMKilled)
 }
 
-func nextExit(ctx context.Context, cli *client.Client, name string, timeout time.Duration) (int, bool) {
-	waitCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	wait := cli.ContainerWait(waitCtx, name, client.ContainerWaitOptions{Condition: "next-exit"})
-	select {
-	case res := <-wait.Result:
-		return int(res.StatusCode), true
-	case <-wait.Error:
-		return 0, false
-	case <-waitCtx.Done():
-		return 0, false
-	}
-}
-
 func exitHints(container string, exitCode int, oomKilled bool) []string {
 	mongo := container == "hypixel_mongo"
 	switch {
-	case oomKilled || exitCode == 137:
+	case oomKilled:
 		return []string{"Docker ran out of memory. Give Docker more memory (Docker Desktop: Settings > Resources, WSL: memory= in .wslconfig) or select fewer servers."}
+	case exitCode == 137:
+		return []string{"The process received SIGKILL. Check OOMKilled and Docker/host logs; exit 137 alone does not establish memory exhaustion."}
 	case mongo && exitCode == 132:
-		return []string{"The CPU does not support AVX, which MongoDB 5.0 and newer require. On a VM, enable AVX passthrough for the guest."}
+		return []string{"MongoDB received an illegal instruction. Check the Docker CPU: AVX is required on amd64, ARMv8.2-A or later on arm64. On a VM, verify CPU passthrough."}
 	case mongo && exitCode == 139:
-		return []string{"MongoDB crashed with a segmentation fault. MongoDB 8 can crash this way on Linux kernel 6.19 and newer; run `uname -r` to check the kernel."}
+		return []string{"MongoDB received a segmentation fault. Read the MongoDB log and check the Docker daemon kernel against MongoDB production notes before restarting."}
 	case mongo && exitCode == 62:
-		return []string{"The mongo-data volume holds data written by a newer MongoDB version. Back it up, or remove it with `docker rm -f hypixel_mongo && docker volume rm mongo-data` (this deletes that data)."}
+		return []string{"MongoDB reported incompatible data files. Preserve and back up the volume, read the log for the required version/FCV, and follow the supported MongoDB upgrade path. Do not delete or downgrade the database."}
 	}
 	return nil
 }

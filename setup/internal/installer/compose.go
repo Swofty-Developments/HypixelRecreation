@@ -20,9 +20,20 @@ func ComposeYAML(cfg Config) string {
 
 	fmt.Fprintf(&out, `x-forwarding-env: &forwarding_env
   FORWARDING_SECRET: ${FORWARDING_SECRET:-change-me}
+  JDK_JAVA_OPTIONS: ${JDK_JAVA_OPTIONS:--Xms64m -XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError}
+
+x-game-runtime: &game_runtime
+  image: game_server_prepared
+  pull_policy: never
+  build:
+    context: .
+    dockerfile: ./DockerFiles/Dockerfile.game_server
+  mem_limit: ${GAME_MEMORY_LIMIT:-1536m}
+  restart: ${RESTART_POLICY:-on-failure:3}
 services:
   mongodb:
-    image: mongo:8.0.9
+    image: mongo:8.0.9-noble
+    mem_limit: ${MONGO_MEMORY_LIMIT:-1g}
     container_name: hypixel_mongo
     environment:
       MONGO_INITDB_DATABASE: Minestom
@@ -32,16 +43,17 @@ services:
 %s    networks:
       - hypixel_network
     healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      test: ["CMD", "mongosh", "--quiet", "--eval", "quit(db.adminCommand('ping').ok === 1 ? 0 : 1)"]
       interval: 10s
       timeout: 10s
       retries: 6
       start_period: 60s
-    restart: unless-stopped
+    restart: ${RESTART_POLICY:-on-failure:3}
     command: ["mongod", "--quiet"]
 
   redis:
-    image: redis:latest
+    image: redis:8.12.0-trixie
+    mem_limit: ${REDIS_MEMORY_LIMIT:-256m}
     container_name: hypixel_redis
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
@@ -54,13 +66,15 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
-    restart: unless-stopped
+    restart: ${RESTART_POLICY:-on-failure:3}
 
   proxy:
     build:
       context: .
       dockerfile: "./DockerFiles/Dockerfile.proxy"
     container_name: hypixel_proxy
+    mem_limit: ${PROXY_MEMORY_LIMIT:-512m}
+    restart: ${RESTART_POLICY:-on-failure:3}
     environment:
       <<: *forwarding_env
     ports:
@@ -81,21 +95,11 @@ services:
       retries: 5
       start_period: 10s
 
-  game_server_builder:
-    build:
-      context: .
-      dockerfile: "./DockerFiles/Dockerfile.game_server"
-    image: game_server_prepared
-    container_name: game_server_builder
-    volumes:
-      - ./configuration:/app/configuration_files
-    networks:
-      - hypixel_network
-
   pico_limbo:
     image: ghcr.io/quozul/picolimbo:v1.15.0-mc26.3
     container_name: pico_limbo
-    restart: unless-stopped
+    mem_limit: ${LIMBO_MEMORY_LIMIT:-128m}
+    restart: ${RESTART_POLICY:-on-failure:3}
     working_dir: /app/configuration_files
     command: ["pico_limbo", "--config", "/app/configuration_files/server.toml"]
     environment:
@@ -103,25 +107,24 @@ services:
     depends_on:
       proxy:
         condition: service_healthy
-      game_server_builder:
-        condition: service_started
     volumes:
       - ./configuration:/app/configuration_files
     networks:
       - hypixel_network
 
   pack_server:
-    image: game_server_prepared
+    <<: *game_runtime
     container_name: hypixel_pack_server
-    restart: "unless-stopped"
+    mem_limit: ${PACK_MEMORY_LIMIT:-768m}
+    restart: ${RESTART_POLICY:-on-failure:3}
     environment:
       <<: *forwarding_env
       SERVICE_CMD: java -jar net.swofty.packer.HypixelPackServer.jar
     ports:
       - "7270:7270"
     depends_on:
-      game_server_builder:
-        condition: service_started
+      redis:
+        condition: service_healthy
     volumes:
       - ./configuration:/app/configuration_files
     networks:
@@ -132,17 +135,15 @@ services:
 	for _, server := range Deduplicate(cfg.Servers) {
 		name := strings.ToLower(server)
 		fmt.Fprintf(&out, `  hypixelcore_%[1]s:
-    image: game_server_prepared
+    <<: *game_runtime
     container_name: hypixelcore_%[1]s
-    restart: "unless-stopped"
+    restart: ${RESTART_POLICY:-on-failure:3}
     environment:
       <<: *forwarding_env
       SERVICE_CMD: java -jar HypixelCore.jar %[2]s
     depends_on:
       proxy:
         condition: service_healthy
-      game_server_builder:
-        condition: service_started
     volumes:
       - ./configuration:/app/configuration_files
     networks:
@@ -160,17 +161,16 @@ services:
 			ports = fmt.Sprintf("    ports:\n      - %q\n", cfg.APIPort+":"+cfg.APIPort)
 		}
 		fmt.Fprintf(&out, `  service_%[1]s:
-    image: game_server_prepared
+    <<: *game_runtime
     container_name: service_%[1]s
-    restart: "unless-stopped"
+    mem_limit: ${SERVICE_MEMORY_LIMIT:-512m}
+    restart: ${RESTART_POLICY:-on-failure:3}
     environment:
       <<: *forwarding_env
       SERVICE_CMD: %[2]s
     depends_on:
       proxy:
         condition: service_healthy
-      game_server_builder:
-        condition: service_started
     volumes:
       - ./configuration:/app/configuration_files
 %[3]s    networks:

@@ -8,16 +8,14 @@ Add this template to your `docker-compose.yml`:
 
 ```yaml
 <server_name>:
-  image: game_server_prepared
+  <<: *game_runtime
   container_name: <server_name>
-  restart: "unless-stopped"
   environment:
+    <<: *forwarding_env
     SERVICE_CMD: java -jar HypixelCore.jar <ServerType>
   depends_on:
     proxy:
       condition: service_healthy
-    game_server_builder:
-      condition: service_started
   volumes:
     - ./configuration:/app/configuration_files
   networks:
@@ -37,16 +35,14 @@ Replace the placeholders:
 
 ```yaml
 hypixelcore_hub2:
-  image: game_server_prepared
+  <<: *game_runtime
   container_name: hypixelcore_hub2
-  restart: "unless-stopped"
   environment:
+    <<: *forwarding_env
     SERVICE_CMD: java -jar HypixelCore.jar SKYBLOCK_HUB
   depends_on:
     proxy:
       condition: service_healthy
-    game_server_builder:
-      condition: service_started
   volumes:
     - ./configuration:/app/configuration_files
   networks:
@@ -57,16 +53,14 @@ hypixelcore_hub2:
 
 ```yaml
 hypixelcore_spiders_den:
-  image: game_server_prepared
+  <<: *game_runtime
   container_name: hypixelcore_spiders_den
-  restart: "unless-stopped"
   environment:
+    <<: *forwarding_env
     SERVICE_CMD: java -jar HypixelCore.jar SKYBLOCK_SPIDERS_DEN
   depends_on:
     proxy:
       condition: service_healthy
-    game_server_builder:
-      condition: service_started
   volumes:
     - ./configuration:/app/configuration_files
   networks:
@@ -82,7 +76,7 @@ See the [Server Types Reference](/docs/reference/server-types) for all available
 After modifying `docker-compose.yml`:
 
 ```bash
-docker-compose up -d
+docker compose up -d
 ```
 
 This will start the new containers without affecting running ones.

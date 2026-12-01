@@ -31,9 +31,8 @@ Full documentation is available at **[opensource.swofty.net](https://opensource.
 
 - 16GB+ RAM
 - 6+ CPU Cores
-- Java 25
-- MongoDB
-- Redis
+- Docker Engine/Desktop with Compose and Buildx for container deployment
+- Java 25, MongoDB and Redis for manual deployment without Docker
 
 See the [full requirements](https://opensource.swofty.net/docs/requirements) for details.
 
@@ -42,12 +41,19 @@ See the [full requirements](https://opensource.swofty.net/docs/requirements) for
 ```bash
 # Clone the repository
 git clone https://github.com/Swofty-Developments/HypixelRecreation.git
+cd HypixelRecreation
 
-# Docker deployment
-docker-compose up --build
+# Validate and build runtime images
+docker compose config --quiet
+docker compose build proxy pack_server
+
+# Start databases first
+docker compose up -d --wait --wait-timeout 180 mongodb redis
 ```
 
-For manual setup, follow the [documentation](https://opensource.swofty.net/docs/setup/proxy).
+Continue with the [staged Docker startup guide](https://opensource.swofty.net/docs/docker/setup#_3-build-and-start-in-stages) before starting application containers. If startup fails, use the installer's `--doctor` mode described there.
+
+For setup without Docker, follow the [documentation](https://opensource.swofty.net/docs/setup/proxy).
 
 ## Related Projects
 
