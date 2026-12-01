@@ -49,9 +49,23 @@ func checkStartupState(state startupContainer, initial startupContainer) error {
 	return nil
 }
 
+func filterJVMOptionBanners(logs string) string {
+	var out strings.Builder
+	for _, line := range strings.Split(logs, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "NOTE: Picked up JDK_JAVA_OPTIONS:") || strings.HasPrefix(trimmed, "Picked up JAVA_TOOL_OPTIONS:") {
+			continue
+		}
+		out.WriteString(line)
+		out.WriteByte('\n')
+	}
+	return out.String()
+}
+
 func startupLogError(logs string) error {
+	filtered := filterJVMOptionBanners(logs)
 	for _, pattern := range []string{"Exception in thread", "ExceptionInInitializerError", "NoClassDefFoundError", "NoSuchMethodError", "Couldn't pass ProxyInitializeEvent", "UnsupportedClassVersionError", "OutOfMemoryError", "Error occurred during initialization of VM", "Could not create the Java Virtual Machine", "A fatal error has been detected", "Unable to access jarfile", "Failed to load plugin", "Unable to load plugin"} {
-		if strings.Contains(logs, pattern) {
+		if strings.Contains(filtered, pattern) {
 			return fmt.Errorf("startup log contains %q", pattern)
 		}
 	}

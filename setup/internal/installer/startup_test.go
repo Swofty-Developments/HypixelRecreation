@@ -93,8 +93,11 @@ func TestFatalJVMLogsAreNotReadiness(t *testing.T) {
 			t.Fatal(s)
 		}
 	}
-	if err := startupLogError("Service PARTY initialized!"); err != nil {
+	if err := startupLogError("NOTE: Picked up JDK_JAVA_OPTIONS: -Xms64m -XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError\nPicked up JAVA_TOOL_OPTIONS: --enable-native-access=ALL-UNNAMED\nService PARTY initialized!"); err != nil {
 		t.Fatal(err)
+	}
+	if hints := doctorLogHints("NOTE: Picked up JDK_JAVA_OPTIONS: -Xms64m -XX:MaxRAMPercentage=70.0 -XX:+ExitOnOutOfMemoryError\nService PARTY initialized!"); len(hints) != 0 {
+		t.Fatalf("JVM option banner triggered false hint: %v", hints)
 	}
 }
 

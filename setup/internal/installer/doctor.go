@@ -433,9 +433,10 @@ func doctorLogHints(logs string) []string {
 		"Authentication failed":        "The database rejected credentials; verify the URI/authentication settings without resetting database data.",
 		"Unrecognized VM option":       "A JVM option is unsupported; inspect JDK_JAVA_OPTIONS/JAVA_TOOL_OPTIONS and the image runtime version.",
 	}
+	filtered := filterJVMOptionBanners(logs)
 	hints := []string{}
 	for pattern, hint := range patterns {
-		if strings.Contains(logs, pattern) {
+		if strings.Contains(filtered, pattern) {
 			hints = append(hints, hint)
 		}
 	}

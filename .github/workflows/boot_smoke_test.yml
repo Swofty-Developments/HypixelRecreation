@@ -176,7 +176,7 @@ jobs:
           SERVICE_READY='initialized!'
           PROXY_PLUGIN_READY='Loaded plugin skyblock'
           FATAL_PATTERN='Exception in thread|ExceptionInInitializerError|NoClassDefFoundError|NoSuchMethodError|OutOfMemoryError|Couldn.t connect to proxy|No TypeLoader found|Error occurred during initialization of VM|Could not create the Java Virtual Machine|A fatal error has been detected by the Java Runtime Environment|Unable to load plugin|Failed to load plugin'
-          IGNORED_PATTERN='is not online!'
+          IGNORED_PATTERN='is not online!|^NOTE: Picked up JDK_JAVA_OPTIONS:|^Picked up JAVA_TOOL_OPTIONS:'
 
           FAILURES=0
           BOOTED=0
