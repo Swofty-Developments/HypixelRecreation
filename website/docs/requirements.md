@@ -25,37 +25,27 @@ Running everything — all 28 server types and all 13 services — comes to roug
 
 ## Software Requirements
 
-### Required
+### Docker Deployment
+
+The host needs Docker Engine/Desktop with Compose and Buildx, Git and curl. Images supply Java 25, MongoDB and Redis. The [dependency guide](/docs/docker/setup#install-host-dependencies-yourself) covers distribution-specific setup, macOS and Windows/WSL2. Installer binaries target Linux/macOS AMD64 and ARM64; Windows users can run the Linux installer in WSL2.
+
+Use Linux containers with images native to the daemon architecture. MongoDB has additional [CPU/kernel requirements](https://www.mongodb.com/docs/manual/administration/production-notes/); check the Docker VM/remote host, not only the client OS. Desktop/WSL memory allocation may be smaller than physical RAM.
+
+The estimates above describe the default installer workload, not the larger checked-in Compose selection or every player/world load. [Runtime Limits](/docs/docker/setup#runtime-limits) explains per-container caps; leave capacity for other JVMs, native memory, databases and the OS.
+
+### Manual Deployment Without Docker
 
 | Software | Purpose | Download |
 |----------|---------|----------|
-| Java 25 | Runtime | [Eclipse Adoptium](https://adoptium.net/) |
+| Java 25 | Proxy/game/service runtime | [Eclipse Adoptium](https://adoptium.net/) |
 | MongoDB | Database | [MongoDB Community](https://www.mongodb.com/try/download/community) |
-| Redis | Caching & Messaging | [Redis](https://redis.io/download/) or [Memurai](https://www.memurai.com/) (Windows) |
+| Redis | Data storage, caching and messaging | [Redis](https://redis.io/download/) |
+| MongoDB Compass (optional) | Database inspection | [MongoDB Compass](https://www.mongodb.com/products/compass) |
 
-### Optional
-
-| Software | Purpose | Download |
-|----------|---------|----------|
-| Docker | Containerized deployment | [Docker Desktop](https://www.docker.com/products/docker-desktop) |
-| MongoDB Compass | Database GUI | [MongoDB Compass](https://www.mongodb.com/products/compass) |
-
-If you use the Docker deployment, Java, MongoDB and Redis all run in containers, so Docker with Compose v2 is the only thing you need on the host. The [installer](/docs/docker/setup) checks for it and offers to install it for you if it is missing.
+Verify `java -version` uses Java 25 in the shell/service account that starts the JARs. Follow the [manual proxy guide](/docs/setup/proxy) for remaining configuration.
 
 ## Network Requirements
 
-The following ports are used by default:
+Players normally need host access to `25565` (proxy) and `7270` (resource packs). API port `8080` is published when configured. Game-server ports (`20000+`) and PicoLimbo (`65535`) stay internal to Docker unless explicitly published.
 
-| Port   | Service                                                    |
-|--------|------------------------------------------------------------|
-| 25565  | Velocity Proxy (player connections)                        |
-| 27017  | MongoDB                                                    |
-| 6379   | Redis                                                      |
-| 7270   | Resource Pack Server                                       |
-| 8080   | API Service                                                |
-| 20000+ | Game servers (the proxy hands out ports upwards from 20000) |
-| 65535  | PicoLimbo                                                  |
-
-:::alert warning
-Ensure these ports are available and not blocked by your firewall when running locally.
-:::
+The installer keeps MongoDB (`27017`) and Redis (`6379`) internal by default; `--expose-ports` publishes them. The checked-in manual Compose file publishes both database ports. Do not expose unauthenticated databases publicly. Check published ports for conflicts and allow player traffic through the appropriate firewall.
