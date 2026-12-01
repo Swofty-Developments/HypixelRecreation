@@ -100,19 +100,56 @@ esac
 	}
 }
 
-func TestDistroKernelWarnsInsteadOfBlockingPreflight(t *testing.T) {
-	fakeDocker(t, `case "${1:-} ${2:-}" in
+func TestMongoKernelPreflightWarningsAndStartupRestrictions(t *testing.T) {
+	for _, tt := range []struct {
+		name, kernel, warning string
+		starting, wantError   bool
+	}{
+		{"compatible startup", "6.8.0", "", true, false},
+		{"distribution startup", "7.0.0-1020-azure", "distribution-packaged kernel", true, false},
+		{"distribution build", "7.0.0-1020-azure", "distribution-packaged kernel", false, false},
+		{"unsafe startup", "7.0.13", "", true, true},
+		{"unsafe build", "7.0.13", "continuing build-only install", false, false},
+		{"unrecognized startup", "unknown", "", true, true},
+		{"unrecognized build", "unknown", "continuing build-only install", false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fakeDocker(t, `case "${1:-} ${2:-}" in
+"compose version"|"buildx version"|"info ") ;;
 "compose config") printf '%s' '{"services":{"mongodb":{"image":"mongo:8.0.9-noble"}}}' ;;
-"info --format") printf '%s' '{"OSType":"linux","Architecture":"amd64","KernelVersion":"7.0.0-1020-azure","MemTotal":16777216000,"NCPU":4}' ;;
+"info --format") printf '{"OSType":"linux","Architecture":"amd64","KernelVersion":"%s","MemTotal":16777216000,"NCPU":4}' "$TEST_KERNEL" ;;
 "image inspect") printf '%s' 'linux/amd64' ;;
+*) echo "unexpected Docker command: $*" >&2; exit 99 ;;
 esac
 `)
-	t.Setenv("DOCKER_HOST", "tcp://test-daemon:2376")
-	t.Setenv("DOCKER_CONTEXT", "")
-	t.Setenv("DOCKER_DEFAULT_PLATFORM", "")
-	r := NewRunner("")
-	if _, err := r.preflight(context.Background(), "", false, true); err != nil {
-		t.Fatalf("distro kernel should warn, not fail: %v", err)
+			t.Setenv("TEST_KERNEL", tt.kernel)
+			t.Setenv("DOCKER_HOST", "tcp://test-daemon:2376")
+			t.Setenv("DOCKER_CONTEXT", "")
+			t.Setenv("DOCKER_DEFAULT_PLATFORM", "")
+			r := NewRunner("")
+			_, err := r.preflight(context.Background(), "", !tt.starting, tt.starting)
+			if tt.wantError {
+				if err == nil || !strings.Contains(err.Error(), "MongoDB 8.0.9 kernel compatibility check failed") {
+					t.Fatalf("expected MongoDB kernel rejection, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			close(r.Events)
+			var warnings []string
+			for event := range r.Events {
+				if strings.HasPrefix(event.Line, "Warning:") {
+					warnings = append(warnings, event.Line)
+				}
+			}
+			if tt.warning == "" {
+				if len(warnings) != 0 {
+					t.Fatalf("unexpected warnings: %v", warnings)
+				}
+			} else if len(warnings) != 1 || !strings.Contains(warnings[0], tt.warning) || !strings.Contains(warnings[0], tt.kernel) {
+				t.Fatalf("expected warning %q for %s, got %v", tt.warning, tt.kernel, warnings)
+			}
+		})
 	}
 }
 
