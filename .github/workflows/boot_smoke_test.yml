@@ -62,6 +62,10 @@ jobs:
             setup/go.mod
             setup/go.sum
 
+      - name: Test startup checks and Compose generation
+        working-directory: setup
+        run: go test ./...
+
       - name: Build the installer
         working-directory: setup
         run: go build -o "$RUNNER_TEMP/skyblock-installer" ./cmd/skyblock-installer
