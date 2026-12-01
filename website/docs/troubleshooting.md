@@ -138,18 +138,42 @@ If joining says there are no Prototype Lobby servers available, the `prototype_l
 
 ## Docker Issues
 
-### Containers Won't Start
+### Collect Evidence First
 
-**Solutions**:
+Choose **Diagnose startup** from the installer home menu/dashboard, or save a private report:
 
-1. Ensure Docker Desktop is running
-2. Check for port conflicts (25565, 27017, 6379, 8080)
-3. Review logs: `docker compose logs`
-4. Try rebuilding: `docker compose down && docker compose up --build`
+```bash
+skyblock-installer --doctor --dir "$HOME/.hypixel-skyblock" --report startup-report.txt
+```
+
+For a checkout, use `--dir "$PWD"`. If the binary is not on PATH, use the bootstrap in [Docker Setup](/docs/docker/setup#diagnose-startup-and-export-a-support-report). Doctor does not start/pull/build anything in Docker or alter volumes. Exit `1` can mean the report contains findings; check whether the file was saved before treating it as a collection failure.
+
+### Symptom, Evidence and Recovery
+
+| Symptom | Evidence | Interpretation and recovery |
+|---------|----------|-----------------------------|
+| Cannot reach daemon | `docker version`, `docker context show`, `docker info` | Start the intended Engine/Desktop daemon and check the context. Use the appropriate rootless/Desktop/native Linux socket instructions; do not install a second daemon as a generic fix. |
+| `no matching manifest` / `exec format error` | Doctor's daemon platform and Compose overrides | Use a native Linux image for the daemon. The client distribution is not a reason to force AMD64 on ARM64. Rebuild local application images after changing platforms. |
+| Database unhealthy | `docker compose ps -a`; `docker compose logs --tail 80 mongodb redis` | Read the first database error and latest health-check result before starting Java services. Preserve volumes. |
+| Exit `137` | `OOMKilled`, container limit, host/VM memory | SIGKILL alone does not prove OOM. When established, run fewer services or raise the relevant budget with native-memory headroom. |
+| `UnsupportedClassVersionError` | Java metadata and current-run log | Rebuild the pinned Java 25 image; check the actual runtime for manual deployment. Host Java does not change Java inside an image. |
+| VM initialization / unsupported JVM option | `JDK_JAVA_OPTIONS`, `JAVA_TOOL_OPTIONS`, log | Remove unsupported flags or correct the runtime. Redact options before sharing. |
+| Missing/corrupt JAR | `SERVICE_CMD`, image build log | Restore the local JAR or retry the failed download and rebuild. Restarting cannot repair an image artifact. |
+| Connection refused / DNS failure | Config, database health, doctor's proxy-network check | Docker applications normally use the `mongodb` / `redis` service names. `localhost` is the current container. Check networks, URIs and authentication. |
+| Proxy listens but servers do not register | Proxy `ProxyInitializeEvent` errors and game logs | Resolve plugin/config/database failures first; a listening port alone does not establish plugin readiness. |
+| Missing world/pack files | Game/pack log and asset checks | Host and image/runtime files can differ. Import current assets, rebuild the game image and retry checked startup. |
+
+To inspect the daemon platform directly:
+
+```bash
+docker info --format '{{.OSType}}/{{.Architecture}}'
+```
+
+Compose commands use service names (`proxy`, `mongodb`, `redis`, `hypixelcore_hub`), rather than container names such as `hypixel_proxy`.
 
 ### MongoDB Container Exits or Is Unhealthy
 
-The installer stops with `MongoDB did not start`, followed by the container's exit code and its last log lines. Read the same details by hand with:
+The installer stops with a database startup failure, followed by the container's exit code and its last log lines. Read the same details by hand with:
 
 ```bash
 docker logs --tail 50 hypixel_mongo
@@ -171,32 +195,19 @@ For any other exit code, post the log output in #code-help.
 2. At least one game server container is running
 3. Connect to `localhost:25565`
 
-### Containers Keep Restarting
+### Containers Keep Restarting or Have Stopped After Failure
 
-**Check logs**:
+Installer startup disables automatic restarts temporarily. Failed/hung containers stay stopped with logs intact; fix the cause and use **Start all** again. Runtime defaults to `on-failure:3`, which bounds crash retries and does not automatically start containers after a daemon reboot. Choose `RESTART_POLICY=unless-stopped` explicitly after verifying stability if you need reboot startup.
 
-```bash
-docker compose logs -f <container_name>
-```
-
-Common causes:
-
-- Missing configuration files
-- Invalid `config.yml`
-- Database connection failures
+Inspect `docker compose logs --tail 80 <service-name>` and the report before rebuilding/restarting. Slow databases need readiness checks; wrong Java flags, missing files and incompatible data need their causes fixed. Repeated restarts and volume deletion are not repairs.
 
 ## Performance Issues
 
 ### High Memory Usage
 
-**Solutions**:
+Inspect `docker stats --no-stream` and per-role limits in `.env`. Java defaults to a 64 MiB initial heap and a maximum of 70% of the container limit. Raise `GAME_MEMORY_LIMIT`, `SERVICE_MEMORY_LIMIT`, or another relevant cap only after checking Docker/VM capacity and native-memory headroom. An `-Xmx` equal to the container limit can still lead to an OOM kill.
 
-1. Allocate appropriate memory per server:
-   ```bash
-   java -Xms2G -Xmx2G -jar HypixelCore.jar SKYBLOCK_HUB
-   ```
-2. Run fewer server instances
-3. Reduce view distance in configuration
+Run fewer services/servers when memory is tight. Do not allocate a large fixed `-Xms` to every JVM on a small host. See [Runtime Limits](/docs/docker/setup#runtime-limits).
 
 ### Lag Spikes
 
@@ -213,10 +224,7 @@ If you're still having issues:
 1. **Check logs** for specific error messages
 2. **Search existing issues** on [GitHub](https://github.com/Swofty-Developments/HypixelRecreation/issues)
 3. **Join Discord** at [discord.swofty.net](https://discord.swofty.net)
-4. **Ask in #code-help** with:
-    - Screenshots of all console outputs
-    - Your `config.yml` (remove secrets)
-    - Steps you've already tried
+4. **Ask in #code-help** with the reviewed doctor report, failing service, startup action and steps tried. Redaction does not remove every player detail, hostname or custom sensitive log format. Do not post `.env`, full database URIs, raw `docker inspect`, or unreviewed configuration/log archives.
 
 :::alert warning
 Pinging staff members won't solve your issue faster!
