@@ -48,7 +48,9 @@ The installer walks you through:
 | Summary           | Recaps your choices and estimates the RAM the selection needs             |
 | Build & Launch    | Builds Docker images, starts containers in order, waits for health checks |
 
-The installer never inspects your machine's RAM, CPU, disk space or Docker version. The figure on the Summary screen is an estimate derived purely from how many servers and services you picked, so treat it as a budget to check against your own hardware rather than a check the installer has already made for you.
+The Summary figure estimates the selected workload. Before building or starting, the installer also checks the Docker daemon's platform, RAM and kernel, image-platform support, and conflicting architecture overrides. On a local Linux daemon it checks available disk space, published ports and x86 AVX support. For Docker Desktop or remote daemons, checks that cannot be established from the client are reported explicitly; verify the VM/remote host's disk space, ports and CPU features separately.
+
+Startup is sequential: MongoDB, Redis, the proxy/plugin, Limbo, the pack server, services, then game servers. Each service must pass readiness and a short stability check within five minutes. During this process automatic restarts are disabled. If startup fails, inspect the printed error and container logs, fix the cause, and select **Start all** again. Restart policies are restored only once every selected service passes.
 
 ### Management Dashboard
 
@@ -105,7 +107,7 @@ x-forwarding-env: &forwarding_env
 
 ### 3. Build and Run
 
-The first build downloads the world files (`world/`, `resourcepacks/` and `limbo.schem`) into the game server image. If `configuration/` already contains them, the download is skipped. To use another mirror, pass `--build-arg WORLD_ASSETS_URL=<zip url>` to the `game_server_builder` build.
+The first build downloads the world files (`world/`, `resourcepacks/` and `limbo.schem`) into the game server image. If `configuration/` already contains them, the download is skipped. To use another mirror, pass `--build-arg WORLD_ASSETS_URL=<zip url>` to the `pack_server` build.
 
 
 ```bash
@@ -123,6 +125,28 @@ docker compose up --build -d
 ```bash
 docker compose down
 ```
+
+## Runtime Limits
+
+The shared game image is built by the application services; there is no builder container to keep running. The installer builds it once using `docker compose build proxy pack_server`.
+
+Both deployment paths use these overridable container limits. Set values in the installation's `.env` file before building/starting:
+
+```dotenv
+GAME_MEMORY_LIMIT=1536m
+SERVICE_MEMORY_LIMIT=512m
+PROXY_MEMORY_LIMIT=512m
+PACK_MEMORY_LIMIT=768m
+MONGO_MEMORY_LIMIT=1g
+REDIS_MEMORY_LIMIT=256m
+LIMBO_MEMORY_LIMIT=128m
+```
+
+These are per-container limits, not preallocated memory or measured minimum requirements. Java starts with a 64 MiB heap and caps its heap at 70% of the container limit, leaving headroom for native memory. To change Java options, set `JDK_JAVA_OPTIONS`; preserve appropriate native-memory headroom when doing so.
+
+The default restart policy is `on-failure:3` to bound repeated crashes. It does not automatically restart containers after the Docker daemon reboots. After verifying a stable deployment, set `RESTART_POLICY=unless-stopped` if you want that behavior. Apply changes with `docker compose up -d`, or **Start all** through the installer for checked startup.
+
+MongoDB remains on the 8.0.9 data version. The installer rejects daemon kernels known to be unsafe for that version rather than changing database versions or deleting data. Manual Compose users must also check [MongoDB's production notes](https://www.mongodb.com/docs/manual/administration/production-notes/) for CPU/kernel compatibility before starting. Back up existing databases before any deliberate version change.
 
 ## What Gets Started
 
@@ -169,8 +193,8 @@ docker compose logs -f
 View logs for a specific container:
 
 ```bash
-docker compose logs -f hypixel_proxy
-docker compose logs -f hypixelcore_skyblock_hub
+docker compose logs -f proxy
+docker compose logs -f hypixelcore_hub
 ```
 
 ## Data Persistence
