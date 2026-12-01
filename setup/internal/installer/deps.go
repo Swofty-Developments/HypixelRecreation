@@ -4,23 +4,28 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/user"
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const dockerInstallDocs = "https://docs.docker.com/engine/install/"
 
 type Platform struct {
-	OS       string
-	Distro   string
-	Codename string
-	Family   string
-	WSL      bool
-	Systemd  bool
+	OS           string
+	Distro       string
+	Codename     string
+	Family       string
+	BaseDistro   string
+	BaseCodename string
+	Version      string
+	WSL          bool
+	Systemd      bool
 }
 
 func (p Platform) Label() string {
@@ -72,7 +77,6 @@ func (r DependencyReport) Instructions() string {
 	fmt.Fprintf(&b, "Detected platform: %s\n\n", r.Platform.Label())
 	if r.OK() {
 		b.WriteString("All dependencies are present.\n")
-		return b.String()
 	}
 	for _, dep := range r.Missing {
 		fmt.Fprintf(&b, "%s\n  %s\n", dep.Name, dep.Detail)
@@ -102,50 +106,49 @@ func DetectPlatform() Platform {
 	if p.OS != "linux" {
 		return p
 	}
-	p.Distro, p.Codename, p.Family = detectDistro()
+	if file, err := os.Open("/etc/os-release"); err == nil {
+		p = parseDistribution(file)
+		file.Close()
+		p.OS = runtime.GOOS
+	}
 	p.WSL = detectWSL()
 	p.Systemd = detectSystemd()
 	return p
 }
 
-func detectDistro() (id, codename, family string) {
-	file, err := os.Open("/etc/os-release")
-	if err != nil {
-		return "", "", ""
-	}
-	defer file.Close()
-
-	var idLike string
-	scanner := bufio.NewScanner(file)
+func parseDistribution(reader io.Reader) Platform {
+	values := map[string]string{}
+	scanner := bufio.NewScanner(reader)
 	for scanner.Scan() {
-		key, value, found := strings.Cut(scanner.Text(), "=")
-		if !found {
-			continue
-		}
-		value = strings.Trim(value, `"'`)
-		switch key {
-		case "ID":
-			id = value
-		case "ID_LIKE":
-			idLike = value
-		case "VERSION_CODENAME":
-			codename = value
+		if key, value, ok := strings.Cut(scanner.Text(), "="); ok {
+			values[key] = strings.Trim(value, `"'`)
 		}
 	}
-
-	for _, candidate := range append([]string{id}, strings.Fields(idLike)...) {
+	p := Platform{Distro: values["ID"], Codename: values["VERSION_CODENAME"], Version: values["VERSION_ID"]}
+	for _, candidate := range append([]string{p.Distro}, strings.Fields(values["ID_LIKE"])...) {
 		switch candidate {
 		case "debian", "ubuntu":
-			return id, codename, "debian"
+			p.Family = "debian"
 		case "fedora", "rhel", "centos":
-			return id, codename, "rhel"
+			p.Family = "rhel"
 		case "arch":
-			return id, codename, "arch"
+			p.Family = "arch"
 		case "opensuse", "suse", "opensuse-leap", "opensuse-tumbleweed":
-			return id, codename, "suse"
+			p.Family = "suse"
+		}
+		if p.Family != "" {
+			break
 		}
 	}
-	return id, codename, ""
+	switch p.Distro {
+	case "ubuntu", "debian":
+		p.BaseDistro, p.BaseCodename = p.Distro, p.Codename
+	default:
+		if values["UBUNTU_CODENAME"] != "" && p.Family == "debian" {
+			p.BaseDistro, p.BaseCodename = "ubuntu", values["UBUNTU_CODENAME"]
+		}
+	}
+	return p
 }
 
 func detectWSL() bool {
@@ -172,7 +175,7 @@ func packageInstall(p Platform, packages ...string) []string {
 	case "rhel":
 		return []string{"sudo dnf install -y " + joined}
 	case "arch":
-		return []string{"sudo pacman -Sy --noconfirm " + joined}
+		return []string{"sudo pacman -Syu --noconfirm " + joined}
 	case "suse":
 		return []string{"sudo zypper install -y " + joined}
 	default:
@@ -183,13 +186,12 @@ func packageInstall(p Platform, packages ...string) []string {
 func dockerEngineCommands(p Platform) []string {
 	switch p.Family {
 	case "debian":
-		repo := p.Distro
-		if repo != "ubuntu" && repo != "debian" {
-			repo = "debian"
+		repo, codename := p.BaseDistro, p.BaseCodename
+		if repo == "" && (p.Distro == "ubuntu" || p.Distro == "debian") {
+			repo, codename = p.Distro, p.Codename
 		}
-		codename := p.Codename
-		if codename == "" {
-			codename = "$(. /etc/os-release && echo \"$VERSION_CODENAME\")"
+		if (repo != "ubuntu" && repo != "debian") || codename == "" {
+			return nil
 		}
 		return []string{
 			"sudo apt-get update",
@@ -202,17 +204,20 @@ func dockerEngineCommands(p Platform) []string {
 			"sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin",
 		}
 	case "rhel":
-		repo := "fedora"
-		if p.Distro != "fedora" {
-			repo = "centos"
+		repo := p.Distro
+		if repo != "fedora" && repo != "rhel" && repo != "centos" {
+			return nil
+		}
+		addRepo := fmt.Sprintf("sudo dnf config-manager --add-repo https://download.docker.com/linux/%s/docker-ce.repo", repo)
+		if version, _ := strconv.Atoi(p.Version); repo == "fedora" && version >= 41 {
+			addRepo = "sudo dnf config-manager addrepo --from-repofile https://download.docker.com/linux/fedora/docker-ce.repo"
 		}
 		return []string{
-			"sudo dnf -y install dnf-plugins-core",
-			fmt.Sprintf("sudo dnf config-manager --add-repo https://download.docker.com/linux/%s/docker-ce.repo", repo),
+			"sudo dnf -y install dnf-plugins-core", addRepo,
 			"sudo dnf -y install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin",
 		}
 	case "arch":
-		return []string{"sudo pacman -Sy --noconfirm docker docker-compose"}
+		return []string{"sudo pacman -Syu --noconfirm docker docker-compose"}
 	case "suse":
 		return []string{"sudo zypper install -y docker docker-compose"}
 	default:
@@ -228,11 +233,27 @@ func daemonStartCommands(p Platform) []string {
 }
 
 func CheckDependenciesReport(ctx context.Context) DependencyReport {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	p := DetectPlatform()
 	report := DependencyReport{Platform: p}
 
 	if p.OS == "darwin" {
-		return macOSReport(ctx, p)
+		report = macOSReport(ctx, p)
+		for _, tool := range []string{"curl", "git"} {
+			if _, err := exec.LookPath(tool); err != nil {
+				dep := Dependency{Name: tool, Detail: tool + " is required. Install it with Homebrew or the Apple command line tools.", DocURL: dockerInstallDocs}
+				if _, err := exec.LookPath("brew"); err == nil {
+					dep.Commands = []string{"brew install " + tool}
+				}
+				report.Missing = append(report.Missing, dep)
+			}
+		}
+		return report
+	}
+	if p.OS != "linux" {
+		report.Missing = append(report.Missing, Dependency{Name: "supported installer OS", Detail: "Run the installer on Linux, macOS, or inside WSL with Linux containers.", DocURL: dockerInstallDocs})
+		return report
 	}
 
 	for _, tool := range []string{"curl", "git"} {
@@ -249,8 +270,10 @@ func CheckDependenciesReport(ctx context.Context) DependencyReport {
 	if _, err := exec.LookPath("docker"); err != nil {
 		dockerFound = false
 		commands := dockerEngineCommands(p)
-		commands = append(commands, daemonStartCommands(p)...)
-		commands = append(commands, "sudo usermod -aG docker $USER")
+		if len(commands) > 0 {
+			commands = append(commands, daemonStartCommands(p)...)
+			commands = append(commands, "sudo usermod -aG docker $USER")
+		}
 		report.Missing = append(report.Missing, Dependency{
 			Name:     "docker",
 			Detail:   "Docker Engine is required and was not found in PATH.",
@@ -261,11 +284,14 @@ func CheckDependenciesReport(ctx context.Context) DependencyReport {
 	}
 
 	if dockerFound {
+		if err := exec.CommandContext(ctx, "docker", "buildx", "version").Run(); err != nil {
+			report.Missing = append(report.Missing, Dependency{Name: "docker buildx", Detail: "Docker Buildx is required for image builds and platform checks.", Commands: dockerEngineCommands(p), DocURL: dockerInstallDocs})
+		}
 		if err := exec.CommandContext(ctx, "docker", "compose", "version").Run(); err != nil {
 			report.Missing = append(report.Missing, Dependency{
 				Name:     "docker compose v2",
 				Detail:   "Docker is installed but the Compose v2 plugin is missing.",
-				Commands: packageInstall(p, "docker-compose-plugin"),
+				Commands: dockerEngineCommands(p),
 				DocURL:   "https://docs.docker.com/compose/install/",
 			})
 		}
@@ -285,7 +311,7 @@ func CheckDependenciesReport(ctx context.Context) DependencyReport {
 }
 
 func dockerDaemonDependency(p Platform, report *DependencyReport, reason string) Dependency {
-	if !sessionInDockerGroup() {
+	if strings.Contains(strings.ToLower(reason), "permission denied") && !sessionInDockerGroup() {
 		report.Relogin = true
 		if inDockerGroup() {
 			return Dependency{
@@ -393,6 +419,9 @@ func macOSReport(ctx context.Context, p Platform) DependencyReport {
 			DocURL: "https://docs.docker.com/desktop/install/mac-install/",
 		})
 		return report
+	}
+	if err := exec.CommandContext(ctx, "docker", "buildx", "version").Run(); err != nil {
+		report.Missing = append(report.Missing, Dependency{Name: "docker buildx", Detail: "Update Docker Desktop to enable Buildx.", DocURL: dockerInstallDocs})
 	}
 	if err := exec.CommandContext(ctx, "docker", "compose", "version").Run(); err != nil {
 		report.Missing = append(report.Missing, Dependency{
