@@ -386,6 +386,8 @@ func (m Model) updateHome(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.cfg.Reinstall = true
 		m.cfg.OnlineMode = true
 		m.startBasics()
+	case "Diagnose startup":
+		return m.startDoctor()
 	case "Check dependencies":
 		return m.enterDeps(installer.CheckDependenciesReport(context.Background()), screenHome)
 	case "Quit":
@@ -422,6 +424,8 @@ func (m Model) updateDashboard(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	switch selectedTitle(m.menu) {
+	case "Diagnose startup":
+		return m.startDoctor()
 	case "Refresh status":
 		return m, refreshStatus()
 	case "Start all":
@@ -743,6 +747,17 @@ func (m Model) startMakeStaff(username string) (tea.Model, tea.Cmd) {
 	}
 }
 
+func (m Model) startDoctor() (tea.Model, tea.Cmd) {
+	return m.startRun("Collecting read-only startup diagnostics", func(r *installer.Runner) error {
+		var report strings.Builder
+		err := installer.RunDoctor(context.Background(), m.cfg.InstallDir, &report)
+		for _, line := range strings.Split(strings.TrimSpace(report.String()), "\n") {
+			r.Events <- installer.Event{Line: line}
+		}
+		return err
+	})
+}
+
 func (m Model) startComposeRun(title string, args ...string) (tea.Model, tea.Cmd) {
 	m.screen = screenRun
 	m.runTitle = title
@@ -872,14 +887,15 @@ func (m *Model) resizeActiveList() {
 
 func homeItems(hasInstall bool) []list.Item {
 	if hasInstall {
-		return []list.Item{item("Manage existing installation"), item("Fresh reinstall"), item("Check dependencies"), item("Quit")}
+		return []list.Item{item("Manage existing installation"), item("Fresh reinstall"), item("Check dependencies"), item("Diagnose startup"), item("Quit")}
 	}
-	return []list.Item{item("Install"), item("Check dependencies"), item("Quit")}
+	return []list.Item{item("Install"), item("Check dependencies"), item("Diagnose startup"), item("Quit")}
 }
 
 func dashboardItems() []list.Item {
 	return []list.Item{
 		item("Refresh status"),
+		item("Diagnose startup"),
 		item("Start all"),
 		item("Stop all"),
 		item("Rebuild and update"),
