@@ -84,21 +84,19 @@ func (r *Runner) install(ctx context.Context, cfg Config, sourceConfigDir string
 		}
 	}
 
-	r.emit("Checking for world assets")
-	if err := DownloadLimboAssets(ctx, cfg.InstallDir, r.Events); err != nil {
-		r.emit("asset import failed: %v", err)
-		r.emit("Manual fallback: %s", LimboAssetsManualHint())
-	} else {
-		r.emit("world assets are ready")
-	}
-
 	r.emit("Writing generated Compose and application config")
 	if err := PrepareFiles(cfg); err != nil {
 		return err
 	}
-
-	r.emit("Building Docker images")
-	if err := Compose(ctx, cfg.InstallDir, r.Events, "build", "--no-cache"); err != nil {
+	if _, err := r.preflight(ctx, cfg.InstallDir, true, !cfg.NoStart); err != nil {
+		return err
+	}
+	r.emit("Checking for world assets")
+	if err := DownloadLimboAssets(ctx, cfg.InstallDir, r.Events); err != nil {
+		return fmt.Errorf("world assets are required: %w; %s", err, LimboAssetsManualHint())
+	}
+	r.emit("Building proxy and shared runtime images")
+	if err := Compose(ctx, cfg.InstallDir, r.Events, "build", "--pull", "proxy", "pack_server"); err != nil {
 		return err
 	}
 
@@ -140,33 +138,34 @@ func (r *Runner) cloneAssets(ctx context.Context, cfg Config) (string, error) {
 }
 
 func (r *Runner) Start(ctx context.Context, dir string) error {
-	r.emit("Starting MongoDB and Redis")
-	if err := Compose(ctx, dir, r.Events, "up", "-d", "mongodb", "redis"); err != nil {
+	project, err := r.preflight(ctx, dir, false, true)
+	if err != nil {
 		return err
 	}
-	if err := WaitHealthy(ctx, "hypixel_mongo", 3*time.Minute); err != nil {
-		return r.dependencyFailure(ctx, dir, "MongoDB", "hypixel_mongo", err)
-	}
-	if err := WaitHealthy(ctx, "hypixel_redis", time.Minute); err != nil {
-		return r.dependencyFailure(ctx, dir, "Redis", "hypixel_redis", err)
-	}
-
-	r.emit("Starting proxy")
-	if err := Compose(ctx, dir, r.Events, "up", "-d", "proxy"); err != nil {
-		return err
-	}
-	if err := WaitHealthy(ctx, "hypixel_proxy", 90*time.Second); err != nil {
-		r.emit("Proxy health warning: %v", err)
-	}
-
-	r.emit("Starting remaining services")
-	return Compose(ctx, dir, r.Events, "up", "-d")
+	return r.startProject(ctx, dir, project)
 }
 
 func (r *Runner) dependencyFailure(ctx context.Context, dir, label, container string, cause error) error {
 	r.emit("%s did not start: %v", label, cause)
-	summary, hints := DiagnoseContainer(ctx, container)
-	r.emit("Container state: %s", summary)
+	r.emit("Automatic restarts remain disabled for services checked in this startup attempt; fix the error and use Start all again.")
+	var hints []string
+	if state, err := inspectStartupContainer(ctx, dir, container); err == nil {
+		r.emit("Container state: %s, exit code %d, restarts %d, OOMKilled=%t", state.State.Status, state.State.ExitCode, state.RestartCount, state.State.OOMKilled)
+		hints = exitHints(container, state.State.ExitCode, state.State.OOMKilled)
+		if state.State.Status == "running" || state.State.Status == "restarting" {
+			stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			if err := runStream(stopCtx, dir, r.Events, "docker", "stop", "--time", "10", container); err != nil {
+				r.emit("Could not stop failed container: %v", err)
+			}
+			cancel()
+		}
+		if state.State.Health != nil && len(state.State.Health.Log) > 0 {
+			check := state.State.Health.Log[len(state.State.Health.Log)-1]
+			r.emit("Last health check exit %d: %s", check.ExitCode, strings.TrimSpace(check.Output))
+		}
+	} else {
+		r.emit("Could not inspect %s: %v", container, err)
+	}
 	r.emit("Last %s log lines:", label)
 	if err := runStream(ctx, dir, r.Events, "docker", "logs", "--tail", "40", container); err != nil {
 		r.emit("Could not read the %s log: %v", label, err)
@@ -174,7 +173,7 @@ func (r *Runner) dependencyFailure(ctx context.Context, dir, label, container st
 	for _, hint := range hints {
 		r.emit("%s", hint)
 	}
-	return fmt.Errorf("%s did not start, see the log above (share it when asking for help)", label)
+	return fmt.Errorf("%s did not start: %w (see container logs above)", label, cause)
 }
 
 func (r *Runner) Reconfigure(ctx context.Context, cfg Config) error {
@@ -187,21 +186,25 @@ func (r *Runner) Reconfigure(ctx context.Context, cfg Config) error {
 		return err
 	}
 
-	r.emit("Checking for world assets")
-	if err := DownloadLimboAssets(ctx, cfg.InstallDir, r.Events); err != nil {
-		r.emit("asset update failed: %v", err)
-		r.emit("Manual fallback: %s", LimboAssetsManualHint())
-	} else {
-		r.emit("world assets are ready")
+	for _, script := range []string{"entrypoint.sh", "proxy-entrypoint.sh"} {
+		if err := copyFile(filepath.Join(repoDir, "configuration", script), filepath.Join(cfg.InstallDir, "configuration", script), 0o644); err != nil {
+			return err
+		}
 	}
-
 	r.emit("Writing updated configuration")
 	if err := PrepareFiles(cfg); err != nil {
 		return err
 	}
-
-	r.emit("Applying Docker Compose changes")
-	return Compose(ctx, cfg.InstallDir, r.Events, "up", "-d", "--build")
+	if _, err := r.preflight(ctx, cfg.InstallDir, true, !cfg.NoStart); err != nil {
+		return err
+	}
+	if err := DownloadLimboAssets(ctx, cfg.InstallDir, r.Events); err != nil {
+		return err
+	}
+	if err := Compose(ctx, cfg.InstallDir, r.Events, "build", "--pull", "--no-cache", "proxy", "pack_server"); err != nil {
+		return err
+	}
+	return r.Start(ctx, cfg.InstallDir)
 }
 
 func Compose(ctx context.Context, dir string, events chan<- Event, args ...string) error {
@@ -253,5 +256,5 @@ func CheckDependencies(ctx context.Context) error {
 	for _, dep := range report.Missing {
 		names = append(names, dep.Name)
 	}
-	return fmt.Errorf("missing dependencies: %s", strings.Join(names, ", "))
+	return fmt.Errorf("missing dependencies: %s\n%s", strings.Join(names, ", "), report.Instructions())
 }
