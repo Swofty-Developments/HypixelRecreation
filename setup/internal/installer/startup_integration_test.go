@@ -1,7 +1,9 @@
 package installer
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -52,4 +54,42 @@ services:
 	if err != nil || strings.TrimSpace(string(out)) != "on-failure:3" {
 		t.Fatalf("restart policy was not restored: %s %v", out, err)
 	}
+	before, err := inspectStartupContainer(ctx, dir, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := dockerOutput(ctx, dir, "exec", name, "redis-cli", "SET", "doctor-probe", "keep"); err != nil {
+		t.Fatal(err)
+	}
+	var report bytes.Buffer
+	if err := RunDoctor(ctx, dir, &report); err != nil {
+		t.Fatalf("doctor rejected healthy Redis: %v\n%s", err, report.String())
+	}
+	after, err := inspectStartupContainer(ctx, dir, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := checkStartupState(after, before); err != nil {
+		t.Fatalf("doctor changed the running container: %v", err)
+	}
+	value, err := dockerOutput(ctx, dir, "exec", name, "redis-cli", "GET", "doctor-probe")
+	if err != nil || strings.TrimSpace(string(value)) != "keep" {
+		t.Fatalf("doctor changed database data: %s %v", value, err)
+	}
+	if _, err := dockerOutput(ctx, dir, "stop", name); err != nil {
+		t.Fatal(err)
+	}
+	before, err = inspectStartupContainer(ctx, dir, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report.Reset()
+	if err := RunDoctor(ctx, dir, &report); !errors.Is(err, ErrDoctorFindings) {
+		t.Fatalf("doctor did not report stopped Redis: %v\n%s", err, report.String())
+	}
+	after, err = inspectStartupContainer(ctx, dir, name)
+	if err != nil || after.State.Status != "exited" || after.State.StartedAt != before.State.StartedAt || after.RestartCount != before.RestartCount {
+		t.Fatalf("doctor started/restarted the stopped container: %v", err)
+	}
+
 }
