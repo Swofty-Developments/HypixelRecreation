@@ -20,10 +20,11 @@ type composeProject struct {
 }
 
 type composeService struct {
-	Image         string `json:"image"`
-	Platform      string `json:"platform"`
-	ContainerName string `json:"container_name"`
-	Restart       string `json:"restart"`
+	Image         string            `json:"image"`
+	Environment   map[string]string `json:"environment"`
+	Platform      string            `json:"platform"`
+	ContainerName string            `json:"container_name"`
+	Restart       string            `json:"restart"`
 	Build         *struct {
 		Dockerfile string `json:"dockerfile"`
 	} `json:"build"`
