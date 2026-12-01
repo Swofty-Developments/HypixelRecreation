@@ -144,8 +144,8 @@ If joining says there are no Prototype Lobby servers available, the `prototype_l
 
 1. Ensure Docker Desktop is running
 2. Check for port conflicts (25565, 27017, 6379, 8080)
-3. Review logs: `docker-compose logs`
-4. Try rebuilding: `docker-compose down && docker-compose up --build`
+3. Review logs: `docker compose logs`
+4. Try rebuilding: `docker compose down && docker compose up --build`
 
 ### MongoDB Container Exits or Is Unhealthy
 
@@ -156,10 +156,10 @@ docker logs --tail 50 hypixel_mongo
 docker inspect hypixel_mongo --format '{{.State.ExitCode}} {{.State.OOMKilled}}'
 ```
 
-- `137`, or `OOMKilled` is `true`: Docker ran out of memory. Raise the memory limit in Docker Desktop (Settings > Resources) or `memory=` in `.wslconfig` on WSL, or select fewer servers.
-- `132`: the CPU has no AVX, which MongoDB 5.0 and newer require.
-- `139`: segmentation fault. MongoDB 8 can crash this way on Linux kernel 6.19 and newer; `uname -r` prints the kernel version.
-- `62`: the `mongo-data` volume holds data written by a newer MongoDB version. `docker rm -f hypixel_mongo && docker volume rm mongo-data` removes it and deletes that data.
+- `OOMKilled` is `true`: Docker ran out of memory. Exit `137` alone only establishes SIGKILL; check Docker/host logs for the cause. Raise the memory limit in Docker Desktop (Settings > Resources) or `memory=` in `.wslconfig` on WSL, or select fewer servers.
+- `132`: illegal instruction. Check the Docker CPU: AVX is required on amd64, ARMv8.2-A or later on arm64; VM CPU features must be exposed to the guest.
+- `139`: segmentation fault. Check MongoDB logs and the Docker daemon kernel against the [MongoDB production notes](https://www.mongodb.com/docs/manual/administration/production-notes/). The host client kernel may differ from Docker Desktop's Linux VM kernel.
+- `62`: incompatible data files. Preserve and back up the volume, read the log for the required MongoDB version/feature compatibility version, and follow the supported upgrade path. Do not delete or downgrade the database as a troubleshooting shortcut.
 
 For any other exit code, post the log output in #code-help.
 
@@ -176,7 +176,7 @@ For any other exit code, post the log output in #code-help.
 **Check logs**:
 
 ```bash
-docker-compose logs -f <container_name>
+docker compose logs -f <container_name>
 ```
 
 Common causes:
