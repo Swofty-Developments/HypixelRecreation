@@ -4,8 +4,8 @@ WORKDIR /app
 
 RUN apt-get update && apt-get install -y jq netcat-traditional curl && apt-get clean
 
-# Download Velocity proxy JAR
-RUN curl -fSL --retry 3 --connect-timeout 20 --max-time 300 -o velocity.jar "https://fill-data.papermc.io/v1/objects/0844bcabdcdb4f5b875906fd4c3365bc1bb76918e42bc595ed88ad195258dd75/velocity-4.3.1-45.jar"
+COPY ./DockerFiles/update-velocity.sh /usr/local/bin/update-velocity
+RUN sh /usr/local/bin/update-velocity
 
 # Locally built JARs, empty for a regular install
 COPY ./DockerFiles/jars /app/prebuilt_jars

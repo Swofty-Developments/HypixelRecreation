@@ -91,7 +91,7 @@ func TestProxyEntrypointUsesDockerConfigWithoutHostConfigYAML(t *testing.T) {
 		}
 	}
 	for name, contents := range map[string]string{
-		"velocity.jar": "jar", "plugins/SkyBlockProxy.jar": "jar", "configuration_files/config.docker.yml": "velocity-secret: placeholder\n", "configuration_files/velocity.toml": "bind = '0.0.0.0:25565'\n", "bin/java": "#!/bin/sh\necho proxy-launched\n",
+		"velocity.jar": "jar", "plugins/SkyBlockProxy.jar": "jar", "configuration_files/config.docker.yml": "velocity-secret: placeholder\n", "configuration_files/velocity.toml": "bind = '0.0.0.0:25565'\n", "bin/java": "#!/bin/sh\necho proxy-launched\n", "bin/update-velocity": "#!/bin/sh\nexit 0\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o755); err != nil {
 			t.Fatal(err)
