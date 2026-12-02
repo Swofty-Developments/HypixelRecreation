@@ -33,6 +33,10 @@ public final class ReplayShareUtil {
     }
 
     public static void sendShareCommandMessage(HypixelPlayer player, ReplaySession session, int tick, Pos position) {
+        if (session.isAtlasMode()) {
+            player.sendMessage(Text.of("<c>Atlas replays cannot be shared."));
+            return;
+        }
         String fullCommand = buildShareCommand(session, position, tick);
 
         player.sendMessage(Text.of("<hover:'{}'><click:suggest:'{}'>{}",

@@ -42,9 +42,17 @@ public class GUIViewPlayer implements StatefulView<GUIViewPlayer.State> {
                 return Text.key("replays.player_view");
             }
 
-            return state.entity != null
-                    ? Text.key("replays.player_view_name", getDisplayName(state.entity))
-                    : Text.key("replays.player_view");
+            if (state.entity == null) {
+                return Text.key("replays.player_view");
+            }
+            ReplaySession session = sessionOpt.get();
+            if (session.isAtlasMode()) {
+                String anon = session.getDisplayUsername(state.entity.getActualUuid(), state.entity.getPlayerName());
+                return session.isSuspect(state.entity.getActualUuid())
+                        ? Text.of("<c>" + anon)
+                        : Text.of("<8>" + anon);
+            }
+            return Text.key("replays.player_view_name", getDisplayName(state.entity));
         }, InventoryType.CHEST_2_ROW);
     }
 
@@ -79,8 +87,13 @@ public class GUIViewPlayer implements StatefulView<GUIViewPlayer.State> {
             return;
         }
 
-        Text playerName = Text.key("replays.player_view_name",
-                getDisplayName(replayPlayer));
+        boolean atlasMode = replaySession.isAtlasMode();
+        boolean isSuspect = atlasMode && replaySession.isSuspect(replayPlayer.getActualUuid());
+        Text playerName = atlasMode
+                ? (isSuspect
+                        ? Text.of("<c>{}", replaySession.getDisplayUsername(replayPlayer.getActualUuid(), replayPlayer.getPlayerName()))
+                        : Text.of("<7>{}", replaySession.getDisplayUsername(replayPlayer.getActualUuid(), replayPlayer.getPlayerName())))
+                : Text.key("replays.player_view_name", getDisplayName(replayPlayer));
         int health = Math.max(0, Math.round(replayPlayer.getHealth()));
         ItemStack.Builder head = replayPlayer.getSkin() != null
             ? ItemStacks.head(
@@ -120,16 +133,20 @@ public class GUIViewPlayer implements StatefulView<GUIViewPlayer.State> {
         layout.autoUpdating(7, (_, _) -> createEquipmentItem(replayPlayer.getEquipment(EquipmentSlot.LEGGINGS), Text.key("replays.empty_leggings")), Duration.ofSeconds(1));
         layout.autoUpdating(8, (_, _) -> createEquipmentItem(replayPlayer.getEquipment(EquipmentSlot.BOOTS), Text.key("replays.empty_boots")), Duration.ofSeconds(1));
 
-        layout.slot(9, ItemStacks.item(
-            Material.ANVIL,
-            1,
-                Text.key("replays.report_player"),
-                List.of(
-                        Text.key("replays.report_player_description"),
-                        Text.empty(),
-                        Text.key("replays.click_to_report")
-                )
-        ), (_, c) -> c.player().notImplemented());
+        if (!atlasMode && !replayPlayer.getActualUuid().equals(ctx.player().getUuid())) {
+            layout.slot(9, ItemStacks.item(
+                Material.ANVIL,
+                1,
+                    Text.of("<a>Report Player"),
+                    List.of(
+                            Text.of("<7>Report this player for breaking the rules."),
+                            Text.of("<7>This replay will be saved along with"),
+                            Text.of("<7>the report to be reviewed."),
+                            Text.empty(),
+                            Text.of("<e>Click to report!")
+                    )
+            ), (_, c) -> c.push(new GUIReportPlayer(), new GUIReportPlayer.State(replayPlayer)));
+        }
     }
 
     private static Text getDisplayName(ReplayPlayerEntity replayPlayer) {

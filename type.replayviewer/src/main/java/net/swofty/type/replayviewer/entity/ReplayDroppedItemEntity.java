@@ -1,17 +1,12 @@
 package net.swofty.type.replayviewer.entity;
 
 import lombok.Getter;
-import net.kyori.adventure.nbt.BinaryTagIO;
-import net.kyori.adventure.nbt.CompoundBinaryTag;
 import net.minestom.server.coordinate.Vec;
 import net.minestom.server.entity.Entity;
 import net.minestom.server.entity.EntityType;
 import net.minestom.server.entity.metadata.item.ItemEntityMeta;
 import net.minestom.server.item.ItemStack;
-import org.tinylog.Logger;
 
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
 import java.util.UUID;
 
 @Getter
@@ -22,12 +17,12 @@ public class ReplayDroppedItemEntity extends Entity {
     private final int despawnTick;
 
     public ReplayDroppedItemEntity(int recordedEntityId, UUID recordedUuid,
-                                    byte[] itemNbt, int despawnTick) {
+                                    ItemStack itemStack, int despawnTick) {
         super(EntityType.ITEM);
         this.recordedEntityId = recordedEntityId;
         this.recordedUuid = recordedUuid;
         this.despawnTick = despawnTick;
-        this.itemStack = parseItemStack(itemNbt);
+        this.itemStack = itemStack;
 
         // Configure entity
         setNoGravity(true); // We control position via replay data
@@ -35,21 +30,6 @@ public class ReplayDroppedItemEntity extends Entity {
         // Set the item in the entity metadata
         if (this.entityMeta instanceof ItemEntityMeta itemMeta) {
             itemMeta.setItem(this.itemStack);
-        }
-    }
-
-    private ItemStack parseItemStack(byte[] nbtBytes) {
-        if (nbtBytes == null || nbtBytes.length == 0) {
-            return ItemStack.AIR;
-        }
-
-        try {
-            CompoundBinaryTag tag = BinaryTagIO.reader()
-                .readNameless(new ByteArrayInputStream(nbtBytes));
-            return ItemStack.fromItemNBT(tag);
-        } catch (IOException e) {
-            Logger.error(e, "Failed to parse item NBT for dropped item entity");
-            return ItemStack.AIR;
         }
     }
 

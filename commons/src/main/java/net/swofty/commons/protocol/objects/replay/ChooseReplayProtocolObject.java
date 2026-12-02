@@ -21,7 +21,11 @@ public class ChooseReplayProtocolObject extends RedisProtocol
         return new JacksonSerializer<>(ChooseReplayResponse.class);
     }
 
-    public record ChooseReplayMessage(UUID player, String replayId, @Nullable String shareCode) {
+    public record ChooseReplayMessage(UUID player, String replayId, @Nullable String shareCode, @Nullable UUID atlasCaseId) {
+        public ChooseReplayMessage(UUID player, String replayId, @Nullable String shareCode) {
+            this(player, replayId, shareCode, null);
+        }
+
         public ChooseReplayMessage(UUID player, String replayId) {
             this(player, replayId, null);
         }

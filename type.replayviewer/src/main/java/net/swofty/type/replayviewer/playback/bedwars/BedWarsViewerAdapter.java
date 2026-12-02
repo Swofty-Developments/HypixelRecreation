@@ -121,7 +121,7 @@ public final class BedWarsViewerAdapter implements ReplayViewerAdapter<BedWarsRe
 
     @Override
     public void restoreState(ReplayPlaybackContext context, BedWarsReplayState state) {
-        if (context instanceof ReplaySession session) {
+        if (context instanceof ReplaySession session && !session.isAtlasMode()) {
             for (var display : state.displays()) {
                 session.getDynamicTextManager().createDisplay(display.entityId(), display.uuid(),
                         new Pos(display.x(), display.y(), display.z()), display.lines(), display.displayType(),
@@ -163,22 +163,28 @@ public final class BedWarsViewerAdapter implements ReplayViewerAdapter<BedWarsRe
                     UUID uuid = reader.readUUID();
                     double[] position = reader.readLocation();
                     List<String> lines = readComponentLines(reader);
-                    session.getDynamicTextManager().createDisplay(entityId, uuid,
+                    String displayType = reader.readString();
+                    String identifier = reader.readString();
+                    if (!session.isAtlasMode()) session.getDynamicTextManager().createDisplay(entityId, uuid,
                             new Pos(position[0], position[1], position[2], (float) position[3], (float) position[4]),
-                            lines, reader.readString(), reader.readString(), session.getCurrentTick());
+                            lines, displayType, identifier, session.getCurrentTick());
                 }
                 case 11 -> {
                     int entityId = reader.readVarInt();
                     List<String> lines = readComponentLines(reader);
-                    session.getDynamicTextManager().updateDisplayText(entityId, lines, reader.readBoolean(),
-                            reader.readVarInt(), session.getCurrentTick());
+                    boolean visible = reader.readBoolean();
+                    int duration = reader.readVarInt();
+                    if (!session.isAtlasMode()) session.getDynamicTextManager().updateDisplayText(entityId, lines,
+                            visible, duration, session.getCurrentTick());
                 }
                 case 12 -> {
                     int entityId = reader.readVarInt();
                     String displayName = decodeComponent(reader.readString());
                     List<String> lines = readComponentLines(reader);
-                    session.getNpcManager().updateNpcDisplayName(entityId, displayName, "", "", -1, false);
-                    session.getNpcManager().updateNpcTextLines(entityId, lines, 1.8, 0);
+                    if (!session.isAtlasMode()) {
+                        session.getNpcManager().updateNpcDisplayName(entityId, displayName, "", "", -1, false);
+                        session.getNpcManager().updateNpcTextLines(entityId, lines, 1.8, 0);
+                    }
                 }
                 default -> throw new IOException("Unknown Bed Wars replay delta");
             }

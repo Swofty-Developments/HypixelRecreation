@@ -14,6 +14,7 @@ import net.minestom.server.entity.PlayerSkin;
 import net.minestom.server.network.player.GameProfile;
 import net.minestom.server.network.player.PlayerConnection;
 import net.minestom.server.scoreboard.BelowNameTag;
+import net.swofty.commons.LobbyDestination;
 import net.swofty.commons.ServerType;
 import net.swofty.commons.text.Text;
 import net.swofty.proxyapi.ProxyPlayer;
@@ -35,6 +36,7 @@ import net.swofty.type.generic.gui.v2.View;
 import net.swofty.type.generic.gui.v2.ViewNavigator;
 import net.swofty.type.generic.gui.v2.ViewSession;
 import net.swofty.type.generic.quest.PlayerQuestHandler;
+import net.swofty.type.generic.redis.RedisOriginServer;
 import net.swofty.type.generic.text.HypixelTextRenderer;
 import net.swofty.type.generic.text.RenderContext;
 import net.swofty.type.generic.user.categories.Rank;
@@ -350,6 +352,18 @@ public class HypixelPlayer extends Player {
 
 	public void sendTo(ServerType type) {
 		sendTo(type, false);
+	}
+
+	public ServerType resolveLastLobby() {
+		ServerType lateOrigin = RedisOriginServer.consume(getUuid());
+		if (lateOrigin != null) {
+			setOriginServer(lateOrigin);
+		}
+		return LobbyDestination.resolveDefaultDestination(getOriginServer());
+	}
+
+	public void sendToLastLobby() {
+		sendTo(resolveLastLobby());
 	}
 
 	public void sendTo(ServerType type, boolean force) {
