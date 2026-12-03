@@ -105,9 +105,8 @@ public class ViewerCommand extends HypixelCommand {
         // /viewer leave
         command.addSyntax((sender, context) -> {
             HypixelPlayer player = (HypixelPlayer) sender;
-            TypeReplayViewerLoader.removeSession(player.getUuid());
             player.sendMessage(Text.key("replays.leaving_replay"));
-            // Would send player back to lobby
+            TypeReplayViewerLoader.leaveReplay(player);
         }, ArgumentType.Literal("leave"));
     }
 

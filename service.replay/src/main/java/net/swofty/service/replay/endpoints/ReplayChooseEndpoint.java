@@ -20,7 +20,7 @@ public class ReplayChooseEndpoint implements RedisMessageHandler
 	public ChooseReplayProtocolObject.ChooseReplayResponse handle(ChooseReplayProtocolObject.ChooseReplayMessage body, RedisMessageContext context) {
 		var responses = RedisClient.requestAllServersFromService(
 			new ViewReplayPushProtocol(),
-			new ViewReplayPushProtocol.Request(body.player(), body.replayId(), body.shareCode()),
+			new ViewReplayPushProtocol.Request(body.player(), body.replayId(), body.shareCode(), body.atlasCaseId()),
 				300).join();
 		boolean accepted = responses.values().stream().anyMatch(ViewReplayPushProtocol.Response::success);
 		return new ChooseReplayProtocolObject.ChooseReplayResponse(!accepted);

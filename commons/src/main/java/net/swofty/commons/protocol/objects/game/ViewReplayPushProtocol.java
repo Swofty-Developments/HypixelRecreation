@@ -12,7 +12,11 @@ public class ViewReplayPushProtocol
         super(Request.class, Response.class);
     }
 
-    public record Request(UUID uuid, String replayId, @Nullable String shareCode) {}
+    public record Request(UUID uuid, String replayId, @Nullable String shareCode, @Nullable UUID atlasCaseId) {
+        public Request(UUID uuid, String replayId, @Nullable String shareCode) {
+            this(uuid, replayId, shareCode, null);
+        }
+    }
 
     public record Response(boolean success) {}
 }

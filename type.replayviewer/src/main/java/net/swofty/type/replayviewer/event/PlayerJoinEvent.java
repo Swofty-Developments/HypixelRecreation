@@ -6,7 +6,6 @@ import net.minestom.server.event.player.AsyncPlayerConfigurationEvent;
 import net.minestom.server.instance.InstanceContainer;
 import net.minestom.server.instance.LightingChunk;
 import net.minestom.server.timer.TaskSchedule;
-import net.swofty.commons.ServerType;
 import net.swofty.commons.ServiceType;
 import net.swofty.commons.protocol.objects.replay.ReplayLoadProtocolObject;
 import net.swofty.commons.protocol.objects.replay.ReplayMapLoadProtocolObject;
@@ -21,6 +20,8 @@ import net.swofty.type.game.replay.model.ReplayGameMetadataEnvelope;
 import net.swofty.type.game.replay.model.ReplayMetadata;
 import net.swofty.type.game.replay.model.ReplayParticipant;
 import net.swofty.type.generic.HypixelConst;
+import net.swofty.type.generic.atlas.AtlasCase;
+import net.swofty.type.generic.atlas.AtlasManager;
 import net.swofty.type.generic.event.EventNodes;
 import net.swofty.type.generic.event.HypixelEventClass;
 import net.swofty.type.generic.event.phase.EventPhase;
@@ -29,79 +30,90 @@ import net.swofty.type.generic.user.HypixelPlayer;
 import net.swofty.type.generic.utility.ScheduleUtility;
 import net.swofty.type.replayviewer.TypeReplayViewerLoader;
 import net.swofty.type.replayviewer.playback.MapDeserializer;
+import net.swofty.type.replayviewer.playback.AtlasLobbyPlatform;
+import net.swofty.type.generic.gui.impl.atlas.GUIAtlasMenu;
 import net.swofty.type.replayviewer.playback.ReplaySession;
 import net.swofty.type.replayviewer.playback.ReplayTimeline;
 import net.swofty.type.replayviewer.redis.service.TypedViewReplayHandler;
 import net.swofty.type.replayviewer.util.ReplayShareCodec;
 import org.tinylog.Logger;
 
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 public class PlayerJoinEvent implements HypixelEventClass {
+    private static final Map<HypixelPlayer, InstanceContainer> loadingInstances = new ConcurrentHashMap<>();
 
     @PhasedEvent(node = EventNodes.ALL, phase = EventPhase.CONNECT)
     public void run(AsyncPlayerConfigurationEvent event) {
         HypixelPlayer player = (HypixelPlayer) event.getPlayer();
 
-        tryGame(player, false, event);
-    }
-
-    private void tryGame(HypixelPlayer player, boolean isRetry, AsyncPlayerConfigurationEvent event) {
-        String replayStr = TypedViewReplayHandler.replay.remove(player.getUuid());
-        if (replayStr == null) {
-            if (!isRetry) {
-                ScheduleUtility.delay(() -> tryGame(player, true, event), 20);
-                return;
-            }
-            event.setSpawningInstance(HypixelConst.getEmptyInstance());
-            player.sendTo(ServerType.PROTOTYPE_LOBBY);
+        var request = TypedViewReplayHandler.takeRequest(player.getUuid());
+        event.setSpawningInstance(HypixelConst.getEmptyInstance());
+        if (request == null) {
+            player.sendToLastLobby();
             return;
         }
 
         UUID replayId;
         try {
-            replayId = UUID.fromString(replayStr);
+            replayId = UUID.fromString(request.replayId());
         } catch (IllegalArgumentException e) {
-            event.setSpawningInstance(HypixelConst.getEmptyInstance());
-            player.sendTo(ServerType.PROTOTYPE_LOBBY);
+            player.sendToLastLobby();
             return;
         }
 
-        var existingSession = TypeReplayViewerLoader.getSessionByReplayId(replayId);
-        if (existingSession.isPresent()) {
+        AtlasCase review = request.atlasCaseId() == null ? null
+                : AtlasManager.getActiveReview(player.getUuid(), replayId, request.atlasCaseId());
+        if (request.atlasCaseId() != null && review == null) {
+            player.sendToLastLobby();
+            return;
+        }
+        var existingSession = TypeReplayViewerLoader.findPublicSession(replayId);
+        if (review == null && existingSession.isPresent()) {
             ReplaySession session = existingSession.get();
             event.setSpawningInstance(session.getInstance());
 
             Pos spawnPos = new Pos(session.getMetadata().descriptor().mapCenterX(), 100, session.getMetadata().descriptor().mapCenterZ());
             event.getPlayer().setRespawnPoint(spawnPos);
 
-            TypeReplayViewerLoader.registerSession(player.getUuid(), session);
-            ScheduleUtility.delay(() -> session.addViewer(player), 1);
-            player.setRespawnPoint(spawnPos);
+            ScheduleUtility.delay(() -> {
+                if (player.isOnline() && player.getInstance() == session.getInstance()) session.addViewer(player);
+            }, 1);
             return;
         }
 
-        InstanceContainer instance = MinecraftServer.getInstanceManager().createInstanceContainer();
-        instance.setChunkSupplier(LightingChunk::new);
-
-        event.setSpawningInstance(HypixelConst.getEmptyInstance());
-        event.getPlayer().setRespawnPoint(new Pos(0, 100, 0));
-
-        CompletableFuture.runAsync(() -> loadReplay(player, replayId, instance));
+        player.setRespawnPoint(new Pos(0, 100, 0));
+        startReplayLoad(player, replayId, review, request.shareCode());
     }
 
-    private void loadReplay(HypixelPlayer player, UUID replayId, InstanceContainer instance) {
-        try {
-            // Get share code if present
-            String shareCode = TypedViewReplayHandler.getAndRemoveShareCode(player.getUuid());
+    public static void openReplayForOnlinePlayer(HypixelPlayer player, AtlasCase review) {
+        if (player.isOnline()) startReplayLoad(player, review.replayId(), review, null);
+    }
 
+    public static void cancelReplayLoad(HypixelPlayer player) {
+        loadingInstances.remove(player);
+    }
+
+    private static void startReplayLoad(HypixelPlayer player, UUID replayId, AtlasCase review, String shareCode) {
+        InstanceContainer instance = MinecraftServer.getInstanceManager().createInstanceContainer();
+        instance.setChunkSupplier(LightingChunk::new);
+        loadingInstances.put(player, instance);
+        Thread.startVirtualThread(() -> loadReplay(player, replayId, instance, review, shareCode));
+    }
+
+    private static void loadReplay(HypixelPlayer player, UUID replayId, InstanceContainer instance,
+                                   AtlasCase review, String shareCode) {
+        try {
             ProxyService replayService = new ProxyService(ServiceType.REPLAY);
             var request = new ReplayLoadProtocolObject.LoadRequest(replayId);
 
             ReplayLoadProtocolObject.LoadResponse response = replayService
                 .<ReplayLoadProtocolObject.LoadRequest, ReplayLoadProtocolObject.LoadResponse>handleRequest(request)
-                .join();
+                .orTimeout(15, TimeUnit.SECONDS).join();
 
             if (!response.success()) {
                 Logger.error("Response failed: " + response.errorMessage());
@@ -140,13 +152,17 @@ public class PlayerJoinEvent implements HypixelEventClass {
             var participants = protocolMetadata.participants().stream().map(value -> new ReplayParticipant(
                     value.uuid(), value.entityId(), value.username(), value.textureValue(), value.textureSignature(),
                     value.displayNameJson(), value.prefixJson(), value.suffixJson())).toList();
+            if (review != null && participants.stream().noneMatch(participant -> review.suspectUuid().equals(participant.uuid()))) {
+                failReplayLoad(player, instance, Text.of("<c>The suspect is missing from this replay."));
+                return;
+            }
             ReplayMetadata metadata = new ReplayMetadata(descriptor, participants,
                     new ReplayGameMetadataEnvelope(protocolMetadata.gameMetadata().gameType(),
                             protocolMetadata.gameMetadata().schemaVersion(), protocolMetadata.gameMetadata().payload()));
             ReplayTimeline timeline = new ReplayTimeline();
             timeline.load(response.chunks(), descriptor.durationTicks());
 
-            loadMapData(descriptor.mapHash(), instance, player).join();
+            loadMapData(descriptor.mapHash(), instance, player).orTimeout(30, TimeUnit.SECONDS).join();
 
             // Determine spawn position - use share code if available
             Pos spawnPos;
@@ -170,14 +186,22 @@ public class PlayerJoinEvent implements HypixelEventClass {
                 spawnPos = new Pos(descriptor.mapCenterX(), 100, descriptor.mapCenterZ());
             }
 
-            scheduleReplayInitialization(player, instance, metadata, gameMetadata, adapter, timeline, spawnPos, startTick);
+            if (review != null && AtlasManager.getActiveReview(player.getUuid(), replayId, review.caseId()) == null) {
+                loadingInstances.remove(player, instance);
+                scheduleInstanceCleanup(instance);
+                return;
+            }
+            Pos replaySpawn = spawnPos;
+            int replayTick = startTick;
+            ScheduleUtility.nextTick(() -> initializeReplay(
+                    player, instance, metadata, gameMetadata, adapter, timeline, replaySpawn, replayTick, review));
         } catch (Exception e) {
             Logger.error(e, "Failed to load replay {}", replayId);
             failReplayLoad(player, instance, Text.key("replays.replay_corrupt"));
         }
     }
 
-    private void scheduleReplayInitialization(
+    private static void initializeReplay(
             HypixelPlayer player,
             InstanceContainer instance,
             ReplayMetadata metadata,
@@ -185,23 +209,11 @@ public class PlayerJoinEvent implements HypixelEventClass {
             ReplayViewerAdapter<?, ?> adapter,
             ReplayTimeline timeline,
             Pos spawnPos,
-            int startTick
+            int startTick,
+            AtlasCase review
     ) {
-        ScheduleUtility.nextTick(() -> initializeReplay(
-                player, instance, metadata, gameMetadata, adapter, timeline, spawnPos, startTick));
-    }
-
-    private void initializeReplay(
-            HypixelPlayer player,
-            InstanceContainer instance,
-            ReplayMetadata metadata,
-            ReplayGameMetadata gameMetadata,
-            ReplayViewerAdapter<?, ?> adapter,
-            ReplayTimeline timeline,
-            Pos spawnPos,
-            int startTick
-    ) {
-        if (!player.isOnline()) {
+        if (!player.isOnline() || loadingInstances.get(player) != instance) {
+            loadingInstances.remove(player, instance);
             scheduleInstanceCleanup(instance);
             return;
         }
@@ -209,7 +221,7 @@ public class PlayerJoinEvent implements HypixelEventClass {
         ReplaySession session;
         try {
             player.setRespawnPoint(spawnPos);
-            session = new ReplaySession(metadata, gameMetadata, adapter, instance, timeline);
+            session = new ReplaySession(metadata, gameMetadata, adapter, instance, timeline, review);
         } catch (Exception exception) {
             Logger.error(exception, "Failed to initialize replay {}", metadata.descriptor().replayId());
             failReplayLoadOnServer(player, instance, Text.key("replays.replay_corrupt"));
@@ -225,16 +237,17 @@ public class PlayerJoinEvent implements HypixelEventClass {
                             failReplayLoadOnServer(player, instance, Text.key("replays.replay_corrupt"));
                             return;
                         }
-                        if (!player.isOnline()) {
+                        if (!player.isOnline() || loadingInstances.get(player) != instance) {
+                            loadingInstances.remove(player, instance);
                             abortSession(player, session);
                             scheduleInstanceCleanup(instance);
                             return;
                         }
                         try {
                             session.addViewer(player);
-                            TypeReplayViewerLoader.registerSession(player.getUuid(), session);
                             if (startTick > 0) session.seekTo(startTick);
                             session.play();
+                            loadingInstances.remove(player, instance);
                         } catch (Exception exception) {
                             Logger.error(exception, "Failed to start replay {} for {}", session.getReplayId(), player.getUsername());
                             abortSession(player, session);
@@ -248,12 +261,12 @@ public class PlayerJoinEvent implements HypixelEventClass {
         }
     }
 
-    private void abortSession(HypixelPlayer player, ReplaySession session) {
-        TypeReplayViewerLoader.removeSession(player.getUuid());
-        session.stop();
+    private static void abortSession(HypixelPlayer player, ReplaySession session) {
+        if (session.getViewers().contains(player)) session.removeViewer(player);
+        else session.stop();
     }
 
-    private CompletableFuture<Void> loadMapData(String mapHash, InstanceContainer instance, HypixelPlayer player) {
+    private static CompletableFuture<Void> loadMapData(String mapHash, InstanceContainer instance, HypixelPlayer player) {
         if (mapHash == null || mapHash.isEmpty()) {
             Logger.warn("No map hash provided, skipping map load");
             return CompletableFuture.completedFuture(null);
@@ -265,7 +278,7 @@ public class PlayerJoinEvent implements HypixelEventClass {
 
             ReplayMapLoadProtocolObject.MapLoadResponse response = replayService
                 .<ReplayMapLoadProtocolObject.MapLoadRequest, ReplayMapLoadProtocolObject.MapLoadResponse>handleRequest(request)
-                .join();
+                .orTimeout(15, TimeUnit.SECONDS).join();
 
             if (!response.success() || !response.found()) {
                 Logger.warn("Map {} not found in replay service", mapHash);
@@ -294,29 +307,33 @@ public class PlayerJoinEvent implements HypixelEventClass {
         }
     }
 
-    private void failReplayLoad(HypixelPlayer player, InstanceContainer instance, Text message) {
+    private static void failReplayLoad(HypixelPlayer player, InstanceContainer instance, Text message) {
         ScheduleUtility.nextTick(() -> failReplayLoadOnServer(player, instance, message));
     }
 
-    private void failReplayLoadOnServer(HypixelPlayer player, InstanceContainer instance, Text message) {
-        if (player.isOnline()) {
+    private static void failReplayLoadOnServer(HypixelPlayer player, InstanceContainer instance, Text message) {
+        if (loadingInstances.remove(player, instance) && player.isOnline()) {
             player.sendMessage(message);
-            player.sendTo(ServerType.PROTOTYPE_LOBBY);
+            if (AtlasLobbyPlatform.isPlatformInstance(player.getInstance())) {
+                GUIAtlasMenu.open(player);
+            } else if (TypeReplayViewerLoader.getSession(player).isEmpty()) {
+                player.sendToLastLobby();
+            }
         }
         scheduleInstanceCleanup(instance);
     }
 
-    private void sendPlayerMessage(HypixelPlayer player, Text message) {
+    private static void sendPlayerMessage(HypixelPlayer player, Text message) {
         ScheduleUtility.nextTick(() -> {
             if (player.isOnline()) player.sendMessage(message);
         });
     }
 
-    private void scheduleInstanceCleanup(InstanceContainer instance) {
+    private static void scheduleInstanceCleanup(InstanceContainer instance) {
         ScheduleUtility.delay(() -> cleanupInstance(instance, 0), TaskSchedule.seconds(1));
     }
 
-    private void cleanupInstance(InstanceContainer instance, int attempt) {
+    private static void cleanupInstance(InstanceContainer instance, int attempt) {
         if (instance.getPlayers().isEmpty()) {
             MinecraftServer.getInstanceManager().unregisterInstance(instance);
             return;

@@ -34,10 +34,12 @@ public final class ReplayEntityStore {
     private final ReplayEntityManager projection;
     private final Function<UUID, ReplayParticipant> participants;
     private final Map<Integer, ReplayEntityState> states = new HashMap<>();
+    private final boolean anonymous;
 
-    public ReplayEntityStore(ReplayEntityManager projection, Function<UUID, ReplayParticipant> participants) {
+    public ReplayEntityStore(ReplayEntityManager projection, Function<UUID, ReplayParticipant> participants, boolean anonymous) {
         this.projection = projection;
         this.participants = participants;
+        this.anonymous = anonymous;
     }
 
     public void restore(Map<Integer, ReplayEntityState> states) {
@@ -92,11 +94,18 @@ public final class ReplayEntityStore {
         Entity entity;
         if (state.player() != null) {
             ReplayParticipant participant = participants.apply(state.player().participantUuid());
-            String username = participant == null ? state.player().participantUuid().toString() : participant.username();
-            entity = new ReplayPlayerEntity(username, state.player().textureValue(), state.player().textureSignature(),
+            String username = participant != null ? participant.username()
+                    : anonymous ? "Player" + state.replayEntityId() : state.player().participantUuid().toString();
+            String texture = anonymous
+                    ? participant == null ? AtlasSkins.STEVE_TEXTURE : participant.textureValue()
+                    : state.player().textureValue();
+            String signature = anonymous
+                    ? participant == null ? AtlasSkins.STEVE_SIGNATURE : participant.textureSignature()
+                    : state.player().textureSignature();
+            entity = new ReplayPlayerEntity(username, texture, signature,
                     state.player().participantUuid(), state.replayEntityId());
         } else if (entityType == EntityType.ITEM) {
-            entity = new ReplayDroppedItemEntity(state.replayEntityId(), state.uuid(), state.typePayload(), 0);
+            entity = new ReplayDroppedItemEntity(state.replayEntityId(), state.uuid(), readItem(state.typePayload()), 0);
         } else {
             entity = new ReplayEntity(entityType, state.replayEntityId(), state.uuid());
         }
@@ -108,14 +117,18 @@ public final class ReplayEntityStore {
     private void apply(Entity entity, ReplayEntityState state, ReplayEntityState previous) {
         entity.setNoGravity(true);
         entity.setVelocity(new Vec(state.velocityX(), state.velocityY(), state.velocityZ()));
-        entity.setGlowing(state.glowing());
+        boolean suspect = anonymous && entity instanceof ReplayPlayerEntity player
+                && "Suspect".equals(player.getPlayerName());
+        if (entity.isGlowing() != (state.glowing() || suspect)) {
+            entity.setGlowing(state.glowing() || suspect);
+        }
         entity.setInvisible(!state.visible());
         entity.setSneaking((state.flags() & 1) != 0);
         entity.setSprinting((state.flags() & 2) != 0);
         if (state.poseId() >= 0 && state.poseId() < EntityPose.values().length)
             entity.setPose(EntityPose.values()[state.poseId()]);
         if (state.lifecycle() == ReplayEntityState.Lifecycle.DYING) entity.setPose(EntityPose.DYING);
-        if (entity.getInstance() != null) {
+        if (entity.getChunk() != null) {
             entity.teleport(new Pos(state.x(), state.y(), state.z(), state.yaw(), state.pitch()));
         }
         if (entity instanceof LivingEntity living) {
@@ -141,7 +154,7 @@ public final class ReplayEntityStore {
                 }
             }
         }
-        if (entity instanceof ReplayPlayerEntity player && state.player() != null && previous != null
+        if (!anonymous && entity instanceof ReplayPlayerEntity player && state.player() != null && previous != null
                 && previous.player() != null && state.player().textureValue() != null
                 && (!java.util.Objects.equals(previous.player().textureValue(), state.player().textureValue())
                 || !java.util.Objects.equals(previous.player().textureSignature(), state.player().textureSignature()))) {
@@ -174,7 +187,8 @@ public final class ReplayEntityStore {
         if (bytes.length == 0) return ItemStack.AIR;
         try {
             CompoundBinaryTag tag = BinaryTagIO.reader().readNameless(new ByteArrayInputStream(bytes));
-            return ItemStack.fromItemNBT(tag);
+            ItemStack item = ItemStack.fromItemNBT(tag);
+            return anonymous && !item.isAir() ? ItemStack.of(item.material(), item.amount()) : item;
         } catch (IOException exception) {
             throw new IllegalArgumentException("Invalid replay item data", exception);
         }

@@ -83,8 +83,9 @@ public class GUIPlayers implements StatefulView<GUIPlayers.State> {
 
             PlayerEntry entry = players.get(index);
             ReplayPlayerEntity replayPlayer = entry.entity();
-            Text playerName = Text.key("replays.player_view_name",
-                    getDisplayName(replayPlayer));
+            Text playerName = replaySession.isAtlasMode()
+                    ? getAtlasDisplayName(replaySession, replayPlayer)
+                    : Text.key("replays.player_view_name", getDisplayName(replayPlayer));
             int health = Math.max(0, Math.round(replayPlayer.getHealth()));
             List<Text> playerLore = List.of(
                     Text.key("replays.health", health),
@@ -158,6 +159,13 @@ public class GUIPlayers implements StatefulView<GUIPlayers.State> {
 
         entries.sort(Comparator.comparing(entry -> entry.entity().getPlayerName(), String.CASE_INSENSITIVE_ORDER));
         return entries;
+    }
+
+    private static Text getAtlasDisplayName(ReplaySession session, ReplayPlayerEntity replayPlayer) {
+        String anonName = session.getDisplayUsername(replayPlayer.getActualUuid(), replayPlayer.getPlayerName());
+        return session.isSuspect(replayPlayer.getActualUuid())
+                ? Text.of("<c>{}", anonName)
+                : Text.of("<7>{}", anonName);
     }
 
     private static Text getDisplayName(ReplayPlayerEntity replayPlayer) {

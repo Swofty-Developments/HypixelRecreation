@@ -1,6 +1,8 @@
 package net.swofty.type.replayviewer.playback;
 
 import lombok.Getter;
+import net.kyori.adventure.key.Key;
+import net.kyori.adventure.sound.Sound;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.format.TextColor;
@@ -30,8 +32,13 @@ import net.swofty.type.game.replay.model.ReplayEntityState;
 import net.swofty.type.game.replay.model.ReplayMetadata;
 import net.swofty.type.game.replay.model.ReplayParticipant;
 import net.swofty.type.game.replay.model.ReplayTeam;
+import net.swofty.type.game.replay.event.ReplayComponentEvent;
+import net.swofty.type.generic.atlas.AtlasCase;
+
 import net.swofty.type.generic.user.HypixelPlayer;
 import net.swofty.type.generic.utility.ScheduleUtility;
+import org.jetbrains.annotations.Nullable;
+import net.swofty.type.replayviewer.ReplayTablistModule;
 import net.swofty.type.replayviewer.TypeReplayViewerLoader;
 import net.swofty.type.replayviewer.entity.ReplayEntity;
 import net.swofty.type.replayviewer.entity.ReplayEntityManager;
@@ -45,6 +52,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -79,6 +87,11 @@ public class ReplaySession implements ReplayPlaybackContext {
     private volatile int skipSeconds = 30;
     private final ReplayPlaybackSession playback;
     private Task actionBarTask;
+    private boolean showedSuspect;
+    @Nullable
+    @Getter
+    private final AtlasCase atlasCase;
+    private final Map<UUID, ReplayParticipant> participants;
 
     public static final float[] SPEED_PRESETS = {0.25f, 0.5f, 1.0f, 2.0f, 4.0f};
     public static final short[] SKIP_PRESETS = {1, 5, 10, 30, 60};
@@ -88,10 +101,24 @@ public class ReplaySession implements ReplayPlaybackContext {
             ReplayGameMetadata gameMetadata,
             ReplayViewerAdapter<?, ?> viewerAdapter,
             InstanceContainer instance,
-            ReplayTimeline replayData
+            ReplayTimeline replayData,
+            @Nullable AtlasCase atlasCase
     ) {
         this.replayId = metadata.descriptor().replayId();
         this.metadata = metadata;
+        this.atlasCase = atlasCase;
+        Map<UUID, ReplayParticipant> projected = new LinkedHashMap<>();
+        int playerNumber = 1;
+        for (ReplayParticipant participant : metadata.participants()) {
+            boolean suspect = atlasCase != null && atlasCase.suspectUuid().equals(participant.uuid());
+            ReplayParticipant display = atlasCase == null ? participant : new ReplayParticipant(
+                    participant.uuid(), participant.entityId(), suspect ? "Suspect" : "Player" + playerNumber++,
+                    suspect ? AtlasSkins.SUSPECT_TEXTURE : AtlasSkins.STEVE_TEXTURE,
+                    suspect ? AtlasSkins.SUSPECT_SIGNATURE : AtlasSkins.STEVE_SIGNATURE,
+                    "{\"text\":\"\"}", "{\"text\":\"\"}", "{\"text\":\"\"}");
+            projected.put(participant.uuid(), display);
+        }
+        this.participants = java.util.Collections.unmodifiableMap(projected);
         this.gameMetadata = gameMetadata;
         this.viewerAdapter = viewerAdapter;
         this.replayTeams = List.copyOf(viewerAdapter.teams(gameMetadata));
@@ -100,7 +127,7 @@ public class ReplaySession implements ReplayPlaybackContext {
         this.replayData = replayData;
         this.entityManager = new ReplayEntityManager(instance);
         this.worldState = new ReplayWorldState(instance, replayData.overlayPositions());
-        this.entityStore = new ReplayEntityStore(entityManager, this::getParticipant);
+        this.entityStore = new ReplayEntityStore(entityManager, this::getParticipant, isAtlasMode());
         this.viewerProjection = new ReplayViewerProjection(entityManager);
         this.stateRestorer = new ReplayStateRestorer(this, replayData, worldState, entityStore, viewerAdapter);
         this.dynamicTextManager = new DynamicTextManager(this);
@@ -113,7 +140,7 @@ public class ReplaySession implements ReplayPlaybackContext {
     }
 
     public void addViewer(Player viewer) {
-        viewers.add(viewer);
+        if (!viewers.add(viewer)) return;
 
         viewer.setGameMode(GameMode.ADVENTURE);
         viewer.setFlying(true);
@@ -128,26 +155,32 @@ public class ReplaySession implements ReplayPlaybackContext {
         replayNameTags(viewer);
         viewerProjection.applyEntityVisibility(List.of(viewer), entityStore.states());
 
-        TypeReplayViewerLoader.populateInventory((HypixelPlayer) viewer);
         TypeReplayViewerLoader.registerSession(viewer.getUuid(), this);
+        TypeReplayViewerLoader.populateInventory((HypixelPlayer) viewer);
+        ReplayTablistModule.unlistRealPlayers(viewer);
+        ScheduleUtility.delay(() -> ReplayTablistModule.unlistRealPlayers(viewer), 10);
         sendEquipmentSync(viewer);
         ScheduleUtility.delay(() -> sendEquipmentSync(viewer), 1);
         startActionBarUpdates();
         updateActionBar();
 
-        ScheduleUtility.delay(() -> autoFollowForViewer(viewer), 20);
+        if (isAtlasMode()) showSuspect();
+        else ScheduleUtility.delay(() -> {
+            if (viewers.contains(viewer)) autoFollowForViewer(viewer);
+        }, 20);
 
 
         Logger.info("Added viewer {} to replay session {}", viewer.getUsername(), replayId);
     }
 
     public void removeViewer(Player viewer) {
-        viewers.remove(viewer);
+        if (!viewers.remove(viewer)) return;
         viewerProjection.removeViewer(viewer);
+        if (viewer instanceof HypixelPlayer player && player.isSpectating()) player.stopSpectating();
 
         belowNameTag.removeViewer(viewer);
 
-        TypeReplayViewerLoader.removeSession(viewer.getUuid());
+        TypeReplayViewerLoader.removeSession(viewer.getUuid(), this);
 
         Logger.info("Removed viewer {} from replay session {}", viewer.getUsername(), replayId);
 
@@ -171,6 +204,9 @@ public class ReplaySession implements ReplayPlaybackContext {
     }
 
     public void autoFollowForViewer(Player viewer) {
+        if (isAtlasMode()) {
+            return;
+        }
         UUID viewerUuid = viewer.getUuid();
 
         if (getParticipant(viewerUuid) == null) {
@@ -182,8 +218,7 @@ public class ReplaySession implements ReplayPlaybackContext {
             if (entity instanceof ReplayPlayerEntity playerEntity) {
                 if (viewerUuid.equals(playerEntity.getActualUuid())) {
                     viewer.teleport(playerEntity.getPosition());
-                    viewer.sendMessage(Text.key("replays.teleported_to_player",
-                            playerEntity.getActualUuid().toString()));
+                    viewer.sendMessage(Text.of("<a>Teleporting you to <e>{}", playerEntity.getPlayerName()));
                     applyTeamGlow(viewer, entity, entityId);
                     return;
                 }
@@ -234,7 +269,6 @@ public class ReplaySession implements ReplayPlaybackContext {
 
         targetTick = Math.clamp(targetTick, 0, getTotalTicks());
 
-        playerNameTags.clear();
         playback.seek(targetTick);
         stateRestorer.restore(targetTick);
         replayBelowNameScores();
@@ -262,10 +296,11 @@ public class ReplaySession implements ReplayPlaybackContext {
 
     public void setPlaybackSpeed(float speed) {
         playback.speed(speed);
+        Sound sound = Sound.sound(Key.key("minecraft:entity.experience_orb.pickup"), Sound.Source.MASTER, 1.0f, 1.0f);
         for (Player viewer : viewers) {
-            viewer.sendMessage(Text.key("replays.playback_speed",
-                    String.valueOf(getPlaybackSpeed())));
+            viewer.playSound(sound, Sound.Emitter.self());
         }
+        updateActionBar();
     }
 
     public void refreshViewerProjection(Player viewer) {
@@ -310,6 +345,7 @@ public class ReplaySession implements ReplayPlaybackContext {
             }
         }
         for (var event : replayData.transientEventsAt(tick)) {
+            if (isAtlasMode() && event instanceof ReplayComponentEvent) continue;
             try {
                 viewerAdapter.renderEvent(this, event);
             } catch (Exception exception) {
@@ -318,6 +354,7 @@ public class ReplaySession implements ReplayPlaybackContext {
             }
         }
 
+        if (isAtlasMode() && !showedSuspect) showSuspect();
         viewerProjection.applyEntityVisibility(viewers, entityStore.states());
         viewerProjection.reattachCameras(viewers);
 
@@ -342,15 +379,20 @@ public class ReplaySession implements ReplayPlaybackContext {
     }
 
     private void updateActionBar() {
-        Text status = Text.of("<color:{}>{}", isPlaying() ? NamedTextColor.GREEN : NamedTextColor.RED,
-                Text.key(isPlaying() ? "replays.playing" : "replays.paused"));
-        Text actionBar = Text.key("replays.playback_status",
-                status,
-                Text.of("<e>{} / {}", getFormattedTime(), getFormattedTotalTime()),
-                Text.of("<6>{}", String.format("%.1fx", getPlaybackSpeed())));
+        Text status = isPlaying() ? Text.of("<a>Playing") : Text.of("<c>Paused");
+        Text time = Text.of("<e>{} / {}", getFormattedTime(), getFormattedTotalTime());
+        Text speed = Text.of("<6>{}", formatSpeed(getPlaybackSpeed()));
+        Text actionBar = Text.of("{}    {}    {}", status, time, speed);
         for (Player viewer : viewers) {
             viewer.sendActionBar(actionBar.asComponent());
         }
+    }
+
+    private static String formatSpeed(float speed) {
+        if (speed == (long) speed) {
+            return (long) speed + "x";
+        }
+        return speed + "x";
     }
 
     void beginStateRebuild() {
@@ -597,10 +639,15 @@ public class ReplaySession implements ReplayPlaybackContext {
         int color = -1;
         ReplayTeam team = replayTeamsById.get(state.player().teamId());
         if (team != null) color = team.color();
-        Text prefix = team == null || team.name().isEmpty() ? Text.component(COMPONENTS.deserialize(participant.prefixJson()))
-                : Text.of("<color:{}>{} ", TextColor.color(team.color()), team.name().substring(0, 1).toUpperCase());
-        PlayerNameTag tag = new PlayerNameTag(participant.username(), prefix.asComponent(),
-                COMPONENTS.deserialize(participant.suffixJson()), color);
+        if (isAtlasMode()) {
+            color = isSuspect(participant.uuid()) ? 0xFF5555 : 0xAAAAAA;
+        }
+        Text prefix = isAtlasMode()
+                ? (isSuspect(participant.uuid()) ? Text.of("<c>") : Text.of("<7>"))
+                : (team == null || team.name().isEmpty() ? Text.component(COMPONENTS.deserialize(participant.prefixJson()))
+                        : Text.of("<color:{}>{} ", TextColor.color(team.color()), team.name().substring(0, 1).toUpperCase()));
+        Component suffix = isAtlasMode() ? Component.empty() : COMPONENTS.deserialize(participant.suffixJson());
+        PlayerNameTag tag = new PlayerNameTag(participant.username(), prefix.asComponent(), suffix, color);
         PlayerNameTag previous = playerNameTags.put(state.replayEntityId(), tag);
         if (!tag.equals(previous)) {
             if (previous != null) sendRemoveTeam("REPLAY_NAME_" + state.replayEntityId());
@@ -654,8 +701,38 @@ public class ReplaySession implements ReplayPlaybackContext {
         return instance;
     }
 
+    public boolean isAtlasMode() {
+        return atlasCase != null;
+    }
+
+    public boolean isSuspect(UUID participantUuid) {
+        return atlasCase != null && atlasCase.suspectUuid().equals(participantUuid);
+    }
+
+    public String getDisplayUsername(UUID participantUuid, String realUsername) {
+        ReplayParticipant participant = participants.get(participantUuid);
+        return isAtlasMode() ? participant == null ? "Player" : participant.username() : realUsername;
+    }
+
+    private void showSuspect() {
+        for (int entityId : entityManager.getEntityIds()) {
+            if (entityManager.getEntity(entityId) instanceof ReplayPlayerEntity player && isSuspect(player.getActualUuid())) {
+                showedSuspect = true;
+                for (Player viewer : viewers) {
+                    viewer.sendMessage(Text.of("<a>Teleporting you to Suspect"));
+                    viewer.teleport(player.getPosition());
+                }
+                return;
+            }
+        }
+    }
+
+    public java.util.Collection<ReplayParticipant> getParticipants() {
+        return participants.values();
+    }
+
     public ReplayParticipant getParticipant(UUID uuid) {
-        return metadata.participants().stream().filter(participant -> participant.uuid().equals(uuid)).findFirst().orElse(null);
+        return participants.get(uuid);
     }
 
     void clearReplayOwnedState() {

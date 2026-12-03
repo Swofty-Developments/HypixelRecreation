@@ -25,7 +25,8 @@ public class ReplayItemHandler {
             new SlowerItem(),
             new MoreItem(),
             new BackwardItem(),
-            new FasterItem()
+            new FasterItem(),
+            new SubmitVerdictItem()
         )
     );
 

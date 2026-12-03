@@ -5,12 +5,14 @@ import net.minestom.server.MinecraftServer;
 import net.minestom.server.coordinate.Pos;
 import net.minestom.server.entity.Player;
 import net.minestom.server.instance.InstanceManager;
+import net.minestom.server.item.ItemStack;
 import net.swofty.commons.CustomWorlds;
 import net.swofty.commons.ServerType;
 import net.swofty.commons.ServiceType;
 import net.swofty.commons.redis.RedisMessageHandler;
 import net.swofty.type.generic.HypixelGenericLoader;
 import net.swofty.type.generic.HypixelTypeLoader;
+import net.swofty.type.generic.atlas.AtlasManager;
 import net.swofty.type.generic.command.HypixelCommand;
 import net.swofty.type.generic.data.GameDataHandler;
 import net.swofty.type.generic.data.handlers.ReplayDataHandler;
@@ -18,7 +20,10 @@ import net.swofty.type.generic.entity.npc.HypixelNPC;
 import net.swofty.type.generic.event.HypixelEventClass;
 import net.swofty.type.generic.tab.TablistManager;
 import net.swofty.type.generic.user.HypixelPlayer;
+import net.swofty.type.replayviewer.event.PlayerJoinEvent;
+import net.swofty.type.replayviewer.view.GUIAtlasVerdict;
 import net.swofty.type.replayviewer.item.ReplayItemHandler;
+import net.swofty.type.replayviewer.playback.AtlasLobbyPlatform;
 import net.swofty.type.replayviewer.playback.ReplaySession;
 import net.swofty.type.game.replay.api.ReplayAdapterRegistry;
 import net.swofty.type.game.replay.api.ReplayViewerAdapter;
@@ -57,6 +62,12 @@ public class TypeReplayViewerLoader implements HypixelTypeLoader {
         instanceManager = MinecraftServer.getInstanceManager();
         replayAdapters.register(BedWarsViewerAdapter.GAME_TYPE, new BedWarsViewerAdapter());
         replayAdapters.register(MurderMysteryViewerAdapter.GAME_TYPE, new MurderMysteryViewerAdapter());
+        AtlasManager.registerReplayLauncher(PlayerJoinEvent::openReplayForOnlinePlayer);
+        AtlasManager.registerPostVerdictHandler(AtlasLobbyPlatform::moveToBedrockPlatform);
+        AtlasManager.registerVerdictControls(
+                player -> getSession(player).map(ReplaySession::getAtlasCase).orElse(null),
+                player -> getSession(player).map(ReplaySession::getAtlasCase)
+                        .ifPresent(atlasCase -> player.openView(new GUIAtlasVerdict(atlasCase))));
         Logger.info("Replay Viewer initialized");
     }
 
@@ -83,6 +94,11 @@ public class TypeReplayViewerLoader implements HypixelTypeLoader {
         setItem(player, "playback", 4);
         setItem(player, "forward", 5);
         setItem(player, "faster", 6);
+        if (getSession(player).filter(ReplaySession::isAtlasMode).isPresent()) {
+            setItem(player, "atlas_verdict", 7);
+        } else {
+            player.getInventory().setItemStack(7, ItemStack.AIR);
+        }
         setItem(player, "menu", 8);
     }
 
@@ -160,26 +176,30 @@ public class TypeReplayViewerLoader implements HypixelTypeLoader {
         return getSession(player.getUuid());
     }
 
-    public static Optional<ReplaySession> getSessionByReplayId(UUID replayId) {
+    public static Optional<ReplaySession> findPublicSession(UUID replayId) {
         return activeSessions.values().stream()
-            .filter(session -> session.getReplayId().equals(replayId))
+            .filter(session -> !session.isAtlasMode() && session.getReplayId().equals(replayId))
             .findFirst();
     }
 
     public static void registerSession(UUID playerId, ReplaySession session) {
         ReplaySession existingSession = activeSessions.get(playerId);
-        if (existingSession != null && !existingSession.getReplayId().equals(session.getReplayId())) {
-            existingSession.removeViewer(
-                existingSession.getViewers().stream()
-                    .filter(v -> v.getUuid().equals(playerId))
+        if (existingSession != null && existingSession != session) {
+            existingSession.getViewers().stream()
+                    .filter(viewer -> viewer.getUuid().equals(playerId))
                     .findFirst()
-                    .orElse(null)
-            );
+                    .ifPresent(existingSession::removeViewer);
         }
         activeSessions.put(playerId, session);
     }
 
-    public static void removeSession(UUID playerId) {
-        activeSessions.remove(playerId);
+    public static void removeSession(UUID playerId, ReplaySession session) {
+        activeSessions.remove(playerId, session);
+    }
+
+    public static void leaveReplay(HypixelPlayer player) {
+        PlayerJoinEvent.cancelReplayLoad(player);
+        getSession(player).ifPresent(session -> session.removeViewer(player));
+        player.sendToLastLobby();
     }
 }
