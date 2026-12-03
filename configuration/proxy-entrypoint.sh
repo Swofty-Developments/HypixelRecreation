@@ -23,8 +23,12 @@ fi
 secret_yaml=$(printf '%s' "$FORWARDING_SECRET" | jq -Rs .)
 escaped_secret=$(printf '%s' "$secret_yaml" | sed 's/[\&|]/\\&/g')
 sed -i "s|^velocity-secret:.*|velocity-secret: $escaped_secret|" ./configuration/config.yml
-if ! sh update-velocity; then
-    echo "ERROR: could not determine the latest stable Velocity build." >&2
-    exit 1
+if ! update-velocity; then
+    if [ -s velocity.jar ]; then
+        echo "WARNING: could not update Velocity, starting the velocity.jar already in the image." >&2
+    else
+        echo "ERROR: could not download Velocity and there is no velocity.jar to start. Rebuild the proxy image." >&2
+        exit 1
+    fi
 fi
 exec java -jar velocity.jar

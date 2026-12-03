@@ -5,7 +5,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y jq netcat-traditional curl && apt-get clean
 
 COPY ./DockerFiles/update-velocity.sh /usr/local/bin/update-velocity
-RUN sh /usr/local/bin/update-velocity
+RUN chmod +x /usr/local/bin/update-velocity && update-velocity
 
 # Locally built JARs, empty for a regular install
 COPY ./DockerFiles/jars /app/prebuilt_jars
