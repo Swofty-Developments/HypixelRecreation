@@ -5,9 +5,7 @@ if [ -z "${FORWARDING_SECRET:-}" ]; then
     echo "ERROR: FORWARDING_SECRET is required." >&2
     exit 1
 fi
-for jar in velocity.jar plugins/SkyBlockProxy.jar; do
-    [ -s "$jar" ] || { echo "ERROR: missing or empty $jar. Rebuild the proxy image." >&2; exit 1; }
-done
+[ -s plugins/SkyBlockProxy.jar ] || { echo "ERROR: missing or empty plugins/SkyBlockProxy.jar. Rebuild the proxy image." >&2; exit 1; }
 printf '%s' "$FORWARDING_SECRET" > ./forwarding.secret
 mkdir -p ./configuration
 if [ -f ./configuration_files/config.yml ]; then
@@ -25,4 +23,12 @@ fi
 secret_yaml=$(printf '%s' "$FORWARDING_SECRET" | jq -Rs .)
 escaped_secret=$(printf '%s' "$secret_yaml" | sed 's/[\&|]/\\&/g')
 sed -i "s|^velocity-secret:.*|velocity-secret: $escaped_secret|" ./configuration/config.yml
+if ! update-velocity; then
+    if [ -s velocity.jar ]; then
+        echo "WARNING: could not update Velocity, starting the velocity.jar already in the image." >&2
+    else
+        echo "ERROR: could not download Velocity and there is no velocity.jar to start. Rebuild the proxy image." >&2
+        exit 1
+    fi
+fi
 exec java -jar velocity.jar

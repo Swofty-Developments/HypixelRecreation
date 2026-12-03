@@ -91,7 +91,7 @@ func TestProxyEntrypointUsesDockerConfigWithoutHostConfigYAML(t *testing.T) {
 		}
 	}
 	for name, contents := range map[string]string{
-		"velocity.jar": "jar", "plugins/SkyBlockProxy.jar": "jar", "configuration_files/config.docker.yml": "velocity-secret: placeholder\n", "configuration_files/velocity.toml": "bind = '0.0.0.0:25565'\n", "bin/java": "#!/bin/sh\necho proxy-launched\n",
+		"velocity.jar": "jar", "plugins/SkyBlockProxy.jar": "jar", "configuration_files/config.docker.yml": "velocity-secret: placeholder\n", "configuration_files/velocity.toml": "bind = '0.0.0.0:25565'\n", "bin/java": "#!/bin/sh\necho proxy-launched\n", "bin/update-velocity": "#!/bin/sh\nexit 0\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o755); err != nil {
 			t.Fatal(err)
@@ -103,5 +103,53 @@ func TestProxyEntrypointUsesDockerConfigWithoutHostConfigYAML(t *testing.T) {
 	out, err := cmd.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "proxy-launched") {
 		t.Fatalf("%s: %v", out, err)
+	}
+}
+
+func TestProxyEntrypointFallsBackWhenVelocityUpdateFails(t *testing.T) {
+	if _, err := exec.LookPath("jq"); err != nil {
+		t.Skip("jq is required")
+	}
+	script, _ := filepath.Abs("../../../configuration/proxy-entrypoint.sh")
+	for _, tt := range []struct {
+		name    string
+		withJar bool
+		want    string
+	}{
+		{"starts the jar in the image", true, "proxy-launched"},
+		{"fails with no jar to start", false, "no velocity.jar to start"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, sub := range []string{"configuration_files", "plugins", "bin"} {
+				if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			files := map[string]string{
+				"plugins/SkyBlockProxy.jar": "jar", "configuration_files/config.docker.yml": "velocity-secret: placeholder\n", "configuration_files/velocity.toml": "bind = '0.0.0.0:25565'\n", "bin/java": "#!/bin/sh\necho proxy-launched\n", "bin/update-velocity": "#!/bin/sh\nexit 1\n",
+			}
+			if tt.withJar {
+				files["velocity.jar"] = "jar"
+			}
+			for name, contents := range files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.Command("sh", script)
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "PATH="+filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"), "FORWARDING_SECRET=test-secret")
+			out, err := cmd.CombinedOutput()
+			if tt.withJar {
+				if err != nil || !strings.Contains(string(out), tt.want) {
+					t.Fatalf("%s: %v", out, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(string(out), tt.want) || strings.Contains(string(out), "proxy-launched") {
+				t.Fatalf("%s: %v", out, err)
+			}
+		})
 	}
 }
