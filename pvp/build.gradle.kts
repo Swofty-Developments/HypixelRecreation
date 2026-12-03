@@ -1,4 +1,4 @@
-﻿plugins {
+plugins {
     `java-library`
     id("com.vanniktech.maven.publish") version "0.36.0"
 }
@@ -60,7 +60,7 @@ dependencies {
     annotationProcessor(project(":codegen"))
     val minestomVersion = "26_3-SNAPSHOT"
     val slf4jVersion = "2.0.18"
-    val junitVersion = "6.0.3"
+    val junitVersion = "6.1.3"
 
     compileOnly("net.minestom:minestom:$minestomVersion")
     // SLF4J facade only; a Minestom runtime always provides the api + a binding, so compileOnly (like Minestom). Never ship a binding.
